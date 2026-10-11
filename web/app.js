@@ -1,13 +1,20 @@
 const canvas = document.querySelector('#map');
 const context = canvas.getContext('2d');
+const mapNorthButton = document.querySelector('#map-north');
+const mapSouthButton = document.querySelector('#map-south');
+const professorBeacon = document.querySelector('#professor-beacon');
 const destinationHighlight = document.querySelector('#destination-highlight');
 const overlay = document.querySelector('#overlay');
 const detectiveList = document.querySelector('#detectives');
 const statusNode = document.querySelector('#status');
 const clockNode = document.querySelector('#clock');
 const radarButton = document.querySelector('#radar');
+const debugMenu = document.querySelector('#debug-menu');
+const debugShowProfessorInput = document.querySelector('#debug-show-professor');
+const debugProfessorStatus = document.querySelector('#debug-professor-status');
+const debugCenterProfessorButton = document.querySelector('#debug-center-professor');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const game = await fetch('./game-data.json?v=5').then(response => {
+const game = await fetch('./game-data.json?v=7').then(response => {
   if (!response.ok) throw new Error('Peliaineistoa ei voitu ladata. Käynnistä paikallinen verkkopalvelin.');
   return response.json();
 });
@@ -15,6 +22,7 @@ const towns = new Map(game.towns.map(town => [town.id, town]));
 const routes = new Map(game.routes.map(route => [route.id, route]));
 const imageCache = new Map();
 const STORAGE_KEY = 'suomi-seikkailu-prototype-v1';
+const DEBUG_STORAGE_KEY = 'suomi-seikkailu-debug-professor-v1';
 const levelMoney = { 1: 5000, 2: 1400, 3: 900 };
 const waitByLevel = { 1: 54, 2: 35, 3: 20 };
 const markerColors = ['#d71b38', '#2686c3', '#1fa25c'];
@@ -22,11 +30,17 @@ let state = null;
 let view = 'menu';
 let dialog = null;
 let activeAudio = null;
+let cityAmbience = null;
+let ambientTownId = 0;
 let soundEnabled = true;
-let draggingY = null;
+let mapDrag = null;
+let suppressMapClickUntil = 0;
+let overlayReturnFocus = null;
 let pendingMessage = null;
 let previewScroll = null;
+let debugShowProfessor = localStorage.getItem(DEBUG_STORAGE_KEY) === 'true';
 const animationStops = new Set();
+debugShowProfessorInput.checked = debugShowProfessor;
 
 function html(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -34,7 +48,7 @@ function html(value) {
 
 function imagePath(library, name) {
   const path = game.assets[`${library.toLowerCase()}:${String(name).toLowerCase()}`];
-  return path ? `${path}?v=5` : undefined;
+  return path ? `${path}?v=7` : undefined;
 }
 
 function loadImage(path) {
@@ -57,10 +71,31 @@ function preloadImages(paths) {
   }
 }
 
+async function preloadDecodedImages(paths) {
+  await Promise.all(paths.filter(Boolean).map(async path => {
+    const image = new Image();
+    image.src = path;
+    try { await image.decode(); } catch { /* A missing frame must not block the ending. */ }
+  }));
+}
+
 function trackInterval(callback, delay) {
   const timer = setInterval(callback, delay);
   const stop = () => {
     clearInterval(timer);
+    animationStops.delete(stop);
+  };
+  animationStops.add(stop);
+  return stop;
+}
+
+function trackTimeout(callback, delay) {
+  const timer = setTimeout(() => {
+    animationStops.delete(stop);
+    callback();
+  }, delay);
+  const stop = () => {
+    clearTimeout(timer);
     animationStops.delete(stop);
   };
   animationStops.add(stop);
@@ -78,6 +113,13 @@ function actorFrameStyle(name, anchorX = 88, anchorY = 88, width = 176, height =
   return `left:${(anchorX - registrationX) / width * 100}%;top:${(anchorY - registrationY) / height * 100}%;width:${frameWidth / width * 100}%;height:${frameHeight / height * 100}%`;
 }
 
+function castFrameStyle(library, member) {
+  const frame = (library === 'INTRO' ? game.introFrames : game.successFrames)[member];
+  if (!frame) return '';
+  const [registrationX, registrationY, width, height] = frame;
+  return `left:${(324 - registrationX) / 648 * 100}%;top:${(243 - registrationY) / 486 * 100}%;width:${width / 648 * 100}%;height:${height / 486 * 100}%`;
+}
+
 function setActorFrame(image, name, anchorX = 88, anchorY = 88, width = 176, height = 176) {
   const path = imagePath('ACTORS', name);
   if (!path) return;
@@ -92,8 +134,31 @@ function playSound(name, library = 'SOUNDS') {
   if (activeAudio) activeAudio.pause();
   activeAudio = new Audio(path);
   activeAudio.volume = 0.85;
+  for (const event of ['playing', 'pause', 'ended']) activeAudio.addEventListener(event, updateAmbientVolume);
   activeAudio.play().catch(() => {});
+  updateAmbientVolume();
   return activeAudio;
+}
+
+function updateAmbientVolume() {
+  if (cityAmbience) cityAmbience.volume = activeAudio && !activeAudio.paused && !activeAudio.ended ? 0.10 : 0.28;
+}
+
+function syncCityAmbience() {
+  const townId = soundEnabled && state && (view === 'city' || view === 'dialog')
+    ? state.detectives[state.selected]?.town : 0;
+  if (townId === ambientTownId && cityAmbience) { updateAmbientVolume(); return; }
+  cityAmbience?.pause();
+  cityAmbience = null;
+  ambientTownId = 0;
+  if (!townId) return;
+  const path = imagePath('TOW_SND', `#${townId}`);
+  if (!path) return;
+  cityAmbience = new Audio(path);
+  cityAmbience.loop = true;
+  ambientTownId = townId;
+  updateAmbientVolume();
+  cityAmbience.play().catch(() => {});
 }
 
 function save() {
@@ -107,15 +172,54 @@ function clearOverlay() {
   overlay.classList.add('hidden');
   overlay.classList.remove('map-overlay');
   overlay.innerHTML = '';
+  document.body.classList.remove('overlay-open');
+  document.querySelector('.topbar').inert = false;
+  document.querySelector('.game-layout').inert = false;
+  document.querySelector('footer').inert = false;
+  syncCityAmbience();
+  updateProfessorBeacon();
+  const returnFocus = overlayReturnFocus;
+  overlayReturnFocus = null;
+  if (returnFocus && returnFocus !== document.body && returnFocus.isConnected) returnFocus.focus();
+  else canvas.focus();
 }
 
 function showPanel(markup, panelClass = '') {
+  if (overlay.classList.contains('hidden')) overlayReturnFocus = document.activeElement;
+  debugMenu.open = false;
   clearDestinationPreview();
   stopAnimations();
   overlay.innerHTML = `<div class="panel ${panelClass}">${markup}</div>`;
   overlay.classList.toggle('map-overlay', panelClass.includes('city-panel') || panelClass.includes('dialog-panel'));
   overlay.classList.remove('hidden');
+  document.body.classList.add('overlay-open');
+  document.querySelector('.topbar').inert = true;
+  document.querySelector('.game-layout').inert = true;
+  document.querySelector('footer').inert = true;
+  const heading = overlay.querySelector('h1, h2');
+  if (heading) {
+    heading.id = 'panel-heading';
+    heading.tabIndex = -1;
+    overlay.setAttribute('aria-labelledby', heading.id);
+    heading.focus({ preventScroll: true });
+  } else overlay.removeAttribute('aria-labelledby');
+  syncCityAmbience();
+  updateProfessorBeacon();
 }
+
+overlay.addEventListener('keydown', event => {
+  if (event.key !== 'Tab') return;
+  const focusable = [...overlay.querySelectorAll('button, summary, [href], [tabindex]')]
+    .filter(element => element.tabIndex >= 0 && !element.disabled && !element.closest('[inert]') && element.getClientRects().length);
+  if (!focusable.length) { event.preventDefault(); return; }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement?.id === 'panel-heading')) {
+    event.preventDefault(); last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault(); first.focus();
+  }
+});
 
 function townData(id) {
   return state.townData[id - 1] || [0, 0, 0, 0, 0, 0, 0];
@@ -129,6 +233,38 @@ function agentPosition(agent) {
   if (agent.routeId) return { x: agent.x, y: agent.y };
   const town = towns.get(agent.town);
   return { x: town.x, y: town.y };
+}
+
+function updateProfessorBeacon() {
+  const active = state?.criminal && !state.finished && view !== 'menu' && view !== 'intro';
+  debugCenterProfessorButton.disabled = !active || !debugShowProfessor;
+  if (!active) {
+    debugProfessorStatus.textContent = 'Aloita peli nähdäksesi sijainnin.';
+    professorBeacon.classList.remove('visible');
+    return;
+  }
+  const route = routes.get(state.criminal.routeId);
+  debugProfessorStatus.textContent = !debugShowProfessor
+    ? 'Sijainti piilotettu. Ota jatkuva näyttö käyttöön.'
+    : route
+      ? `Professori matkalla: ${towns.get(route.to)?.name || 'tuntematon'}`
+      : `Professori: ${agentTown(state.criminal)}`;
+  const position = agentPosition(state.criminal);
+  const y = position.y - state.scroll * 10;
+  const visible = (debugShowProfessor || state.radarUntil > state.time)
+    && position.x >= 0 && position.x <= canvas.width && y >= 0 && y <= canvas.height;
+  professorBeacon.classList.toggle('visible', visible);
+  if (visible) {
+    professorBeacon.style.left = `${position.x / canvas.width * 100}%`;
+    professorBeacon.style.top = `${y / canvas.height * 100}%`;
+  }
+}
+
+function centerProfessorOnMap() {
+  if (!state?.criminal || state.finished) return;
+  state.scroll = Math.max(1, Math.min(87, Math.round((agentPosition(state.criminal).y - 240) / 10)));
+  drawMap();
+  save();
 }
 
 function selectDetective(index) {
@@ -156,11 +292,11 @@ function startGame(level) {
   };
   view = 'map';
   selectDetective(state.selected);
-  // The original game opens a detective's first town view after the news intro.
-  openCity();
+  showIntroNews();
 }
 
 function menu() {
+  activeAudio?.pause();
   view = 'menu';
   const hasSave = Boolean(localStorage.getItem(STORAGE_KEY));
   showPanel(`<img class="menu-logo" src="${html(imagePath('INTFACE', 'background_main'))}" alt="Suomi-seikkailu" />
@@ -188,14 +324,25 @@ function menu() {
 function updateSidebar() {
   if (!state) return;
   clockNode.textContent = `${Math.floor(state.time / 60)}:${String(state.time % 60).padStart(2, '0')}`;
-  detectiveList.innerHTML = state.detectives.map((agent, index) => `<button class="detective agent-${index + 1} ${index === state.selected ? 'active' : ''}" data-index="${index}">
+  if (detectiveList.children.length !== state.detectives.length) {
+    detectiveList.innerHTML = state.detectives.map((agent, index) => `<button type="button" class="detective agent-${index + 1}" data-index="${index}">
     <img class="detective-icon" src="${html(imagePath('INTFACE', `goto${index + 1}_1`))}" alt="" />
-    <span class="detective-details"><b>Etsivä ${index + 1}</b><small>${html(agent.routeId ? `Matkalla: ${towns.get(routes.get(agent.routeId)?.to)?.name || '?'}` : agentTown(agent))}</small><small class="money">${agent.money} mk</small></span></button>`).join('');
-  detectiveList.querySelectorAll('[data-index]').forEach(button => button.addEventListener('click', () => {
-    const index = Number(button.dataset.index);
-    selectDetective(index);
-    if (!state.detectives[index].routeId && view === 'map') openCity();
-  }));
+    <span class="detective-details"><b>Etsivä ${index + 1}</b><small class="location"></small><small class="money"></small></span></button>`).join('');
+    detectiveList.querySelectorAll('[data-index]').forEach(button => button.addEventListener('click', () => {
+      const index = Number(button.dataset.index);
+      selectDetective(index);
+      if (!state.detectives[index].routeId && view === 'map') openCity();
+    }));
+  }
+  state.detectives.forEach((agent, index) => {
+    const button = detectiveList.children[index];
+    button.classList.toggle('active', index === state.selected);
+    if (index === state.selected) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+    button.querySelector('.location').textContent = agent.routeId
+      ? `Matkalla: ${towns.get(routes.get(agent.routeId)?.to)?.name || '?'}` : agentTown(agent);
+    button.querySelector('.money').textContent = `${agent.money} mk`;
+  });
   radarButton.disabled = !state.radarUnlocked || state.radarCooldown > state.time || state.radarUntil > state.time;
   radarButton.textContent = !state.radarUnlocked ? 'Tutkain (odottaa)' : state.radarCooldown > state.time ? 'Tutkain latautuu' : 'Paikanna Professori';
   statusNode.textContent = state.criminal.routeId ? 'Professori on liikkeellä. Etsi vihjeitä kaupungeista.' : 'Professori voi vaihtaa kaupunkia milloin tahansa.';
@@ -203,9 +350,11 @@ function updateSidebar() {
 
 function drawMap() {
   context.clearRect(0, 0, canvas.width, canvas.height);
+  mapNorthButton.disabled = !state || state.scroll <= 1;
+  mapSouthButton.disabled = !state || state.scroll >= 87;
   const map = loadImage(imagePath('INTFACE', 'map'));
   if (map) context.drawImage(map, 0, -state?.scroll * 10 || 0);
-  if (!state) return;
+  if (!state) { updateProfessorBeacon(); return; }
   for (const town of game.towns) {
     const y = town.y - state.scroll * 10;
     if (town.x > 530 || y < -8 || y > 490) continue;
@@ -223,13 +372,7 @@ function drawMap() {
     context.font = 'bold 13px Verdana'; context.fillStyle = '#fff1ba'; context.textAlign = 'center';
     context.textBaseline = 'middle'; context.fillText(String(index + 1), position.x, y + 1);
   });
-  if (state.radarUntil > state.time) {
-    const position = agentPosition(state.criminal);
-    const y = position.y - state.scroll * 10;
-    context.beginPath(); context.arc(position.x, y, 16, 0, Math.PI * 2);
-    context.strokeStyle = '#ff3648'; context.lineWidth = 4; context.stroke();
-    context.font = 'bold 21px Verdana'; context.fillStyle = '#ff3648'; context.fillText('!', position.x, y);
-  }
+  updateProfessorBeacon();
 }
 
 function showDestinationPreview(id) {
@@ -348,7 +491,7 @@ function startArrivalAnimation(scene, detective, voice) {
   const layer = scene.querySelector('.arrival');
   if (!layer) return;
   const revealPeople = () => {
-    scene.querySelectorAll('.person').forEach(button => { button.inert = false; });
+    overlay.querySelectorAll('[data-dialog]').forEach(button => { button.inert = false; });
     layer.remove();
   };
   if (reducedMotion.matches) { revealPeople(); return; }
@@ -413,12 +556,13 @@ function openCity(announce = true) {
   const personButton = (actor, index) => {
     const member = 51 + (actor.sprite - 1) * 3;
     const sprite = imagePath('TWN_OBJ', `#${member}`);
-    return `<button class="person" data-dialog="${actor.dialog}" data-sprite="${actor.sprite}" data-x="${actor.x}" data-y="${actor.y}" data-scene="${town.sceneMember}" aria-label="Puhu henkilölle ${index + 1}" ${announce ? 'inert' : ''} style="${townPersonStyle(actor.x, actor.y, town.sceneMember, member)}">
+    return `<button type="button" class="person" data-dialog="${actor.dialog}" data-sprite="${actor.sprite}" data-x="${actor.x}" data-y="${actor.y}" data-scene="${town.sceneMember}" aria-label="Puhu henkilölle ${index + 1}" ${announce ? 'inert' : ''} style="${townPersonStyle(actor.x, actor.y, town.sceneMember, member)}">
       <img src="${html(sprite)}" alt="" /></button>`;
   };
   showPanel(`<div class="city-head"><div><h2>${html(town.name)}</h2><p>Etsivä ${state.selected + 1} · ${agent.money} mk</p></div><button id="back-map">Takaisin kartalle</button></div>
     <div class="scene"><img src="${html(scene)}" alt="Kaupunkinäkymä: ${html(town.name)}" />${people.map(personButton).join('')}
-      ${announce ? '<div class="arrival" role="button" tabindex="0" aria-label="Ohita saapumisanimaatio"><img class="arrival-base" alt="" /><img class="arrival-mouth" alt="" hidden /></div>' : ''}</div>`, `city-panel agent-${state.selected + 1}`);
+      ${announce ? '<div class="arrival" role="button" tabindex="0" aria-label="Ohita saapumisanimaatio"><img class="arrival-base" alt="" /><img class="arrival-mouth" alt="" hidden /></div>' : ''}</div>
+    <div class="person-shortcuts" role="group" aria-label="Kaupungin henkilöt"><strong>Keskustele</strong>${people.map((actor, index) => `<button type="button" data-dialog="${actor.dialog}" ${announce ? 'inert' : ''}>Henkilö ${index + 1}</button>`).join('')}</div>`, `city-panel agent-${state.selected + 1}`);
   const sceneNode = overlay.querySelector('.scene');
   animateTownPeople();
   overlay.querySelector('#back-map').addEventListener('click', () => { view = 'map'; clearOverlay(); });
@@ -496,7 +640,7 @@ function openDialog(id, page = 1) {
       <div class="dialog-body"><div class="dialog-text">${html(current.text)}</div>
         <div class="reply-list">${replies.map((reply, index) => {
           const destination = replyDestination(reply, pages);
-          return `<button data-reply="${index}" ${destination ? `data-destination="${destination}"` : ''}>${html(reply.text)}</button>`;
+          return `<button type="button" data-reply="${index}" ${destination ? `data-destination="${destination}"` : ''}>${html(reply.text)}${destination ? `<small class="reply-destination">Määränpää: ${html(towns.get(destination)?.name)}</small>` : ''}</button>`;
         }).join('')}</div></div></div>`, `dialog-panel agent-${state.selected + 1}`);
   overlay.querySelectorAll('[data-reply]').forEach(button => button.addEventListener('click', () => chooseReply(replies[Number(button.dataset.reply)])));
   const updatePreview = () => {
@@ -590,14 +734,14 @@ function criminalArrived() {
   }
   state.criminalHistory ??= [];
   state.criminalHistory.push(state.criminal.town);
-  if (state.criminalHistory.length > 7) state.criminalHistory.shift();
   state.criminalWaitUntil = state.time + waitByLevel[state.level];
 }
 
 function chooseCriminalRoute() {
   const from = state.criminal.town;
-  const choices = (game.possible[from - 1] || []).map(id => routes.get(id))
-    .filter(route => route && route.from === from && route.mode !== state.blockedMode && route.points.length >= 2);
+  const outgoing = town => (game.possible[town - 1] || []).map(id => routes.get(id))
+    .filter(route => route && route.from === town && route.mode !== state.blockedMode && route.points.length >= 2);
+  const choices = outgoing(from);
   if (!choices.length) { state.criminalWaitUntil = state.time + 10; return; }
   const byDestination = new Map();
   const modePenalty = movement => movement.mode === 3 || movement.mode === 5 ? 10 : 0;
@@ -605,17 +749,22 @@ function chooseCriminalRoute() {
     const current = byDestination.get(route.to);
     if (!current || modePenalty(route) < modePenalty(current)) byDestination.set(route.to, route);
   }
-  const history = state.criminalHistory || [];
+  const history = state.criminalHistory ??= [from];
+  const visitCounts = new Map();
+  for (const town of history) visitCounts.set(town, (visitCounts.get(town) || 0) + 1);
   const score = route => {
     const occupied = state.detectives.filter(agent => !agent.routeId && agent.town === route.to).length;
     const incoming = state.detectives.filter(agent => agent.routeId && routes.get(agent.routeId)?.to === route.to).length;
-    const neighboringTowns = new Set((game.possible[route.to - 1] || []).map(id => routes.get(id)?.to));
+    const neighboringTowns = new Set(outgoing(route.to).map(next => next.to));
     const nearby = state.detectives.filter(agent => !agent.routeId && neighboringTowns.has(agent.town)).length;
+    const freshNeighbors = [...neighboringTowns].filter(town => !visitCounts.has(town)).length;
+    const travelPenalty = modePenalty(route) && freshNeighbors >= 2 ? 3 : modePenalty(route);
     const lastVisit = history.lastIndexOf(route.to);
     const visitsAgo = lastVisit < 0 ? Infinity : history.length - 1 - lastVisit;
     const recentPenalty = visitsAgo > 0 && visitsAgo <= 6 ? (7 - visitsAgo) * 4 : 0;
-    return -neighboringTowns.size * 0.5 - occupied * 200 - incoming * 200
-      - nearby * 10 - modePenalty(route) - recentPenalty;
+    const visits = visitCounts.get(route.to) || 0;
+    return neighboringTowns.size * 0.5 + (visits ? 0 : 8) - occupied * 200 - incoming * 200
+      - nearby * 10 - travelPenalty - recentPenalty - Math.min(visits * 2, 6);
   };
   const candidates = [...byDestination.values()].map(route => ({ route, value: score(route) }));
   const bestValue = Math.max(...candidates.map(candidate => candidate.value));
@@ -640,9 +789,205 @@ function checkCapture() {
   if (detective < 0) return;
   state.finished = true;
   localStorage.removeItem(STORAGE_KEY);
+  showCaptureEnding(detective + 1);
+}
+
+function waitForEndingAudio(audio, fallbackSeconds, next, silentDelay = 2200) {
+  if (!audio) { trackTimeout(next, silentDelay); return; }
+  let stopTimeout = null;
+  let complete = false;
+  const cleanup = () => {
+    stopTimeout?.();
+    audio.removeEventListener('ended', finish);
+    audio.removeEventListener('error', finish);
+    audio.removeEventListener('loadedmetadata', updateTimeout);
+    animationStops.delete(cleanup);
+  };
+  const finish = () => {
+    if (complete) return;
+    complete = true;
+    cleanup();
+    next();
+  };
+  const updateTimeout = () => {
+    stopTimeout?.();
+    const seconds = Number.isFinite(audio.duration) ? audio.duration + 1.5 : fallbackSeconds;
+    stopTimeout = trackTimeout(finish, seconds * 1000);
+  };
+  animationStops.add(cleanup);
+  audio.addEventListener('ended', finish);
+  audio.addEventListener('error', finish);
+  audio.addEventListener('loadedmetadata', updateTimeout);
+  updateTimeout();
+}
+
+function showCaptureEnding(detective) {
+  view = 'capture';
+  const town = towns.get(state.criminal.town);
+  const firstFrame = `capt${detective}001`;
+  showPanel(`<h2>Professori tavoitettu: ${html(town.name)}</h2>
+    <div class="capture-scene"><img class="capture-town" src="${html(imagePath('TWN_OBJ', `#${town.sceneMember}`))}" alt="" />
+      <img class="capture-actor" src="${html(imagePath('ACTORS', firstFrame))}" style="${actorFrameStyle(firstFrame, 88, 88, 177, 176)}" alt="Etsivä ${detective} taklaa Professorin" />
+      <img class="capture-mouth" alt="" hidden /></div>
+    <p class="ending-caption" aria-live="polite">Professori huomaa etsivän.</p>
+    <div class="panel-actions"><button id="skip-capture">Jatka uutisiin</button></div>`, `capture-panel agent-${detective}`);
+  const actor = overlay.querySelector('.capture-actor');
+  const mouth = overlay.querySelector('.capture-mouth');
+  const caption = overlay.querySelector('.ending-caption');
+  const next = () => { activeAudio?.pause(); showNewsEnding(detective); };
+  overlay.querySelector('#skip-capture').addEventListener('click', next);
+  const actorFrames = Array.from({ length: 7 }, (_, index) => imagePath('ACTORS', `capt${detective}00${index + 1}`));
+  const mouthFrames = Array.from({ length: 4 }, (_, index) => imagePath('ACTORS', `capt0001m${index + 1}`));
+  const startDetectiveVoice = () => {
+    if (view !== 'capture') return;
+    caption.textContent = `Professori on kiinni! Etsivä ${detective} kertoo tapahtuneesta.`;
+    const voice = playSound(`a${detective}capt0${1 + Math.floor(Math.random() * 4)}`);
+    waitForEndingAudio(voice, 6500, next);
+  };
+  const finishTackle = () => {
+    if (view !== 'capture') return;
+    actor.hidden = true;
+    caption.textContent = 'Professori on kiinni.';
+    waitForEndingAudio(playSound('capture'), 1500, startDetectiveVoice, 800);
+  };
+  const startTackle = () => {
+    if (view !== 'capture') return;
+    stopAnimations();
+    mouth.hidden = true;
+    caption.textContent = `Etsivä ${detective} taklaa Professorin.`;
+    if (reducedMotion.matches) {
+      setActorFrame(actor, `capt${detective}005`, 88, 88, 177, 176);
+      trackTimeout(finishTackle, 900);
+      return;
+    }
+    let frame = 1;
+    const advance = () => {
+      if (view !== 'capture') return;
+      frame++;
+      setActorFrame(actor, `capt${detective}00${frame}`, 88, 88, 177, 176);
+      trackTimeout(frame < 7 ? advance : finishTackle, 150);
+    };
+    trackTimeout(advance, detective === 1 ? 400 : 250);
+  };
+  preloadDecodedImages([...actorFrames, ...mouthFrames]).then(() => {
+    if (view !== 'capture') return;
+    const voice = playSound(`c1out${1 + Math.floor(Math.random() * 3)}`);
+    if (voice && !reducedMotion.matches) {
+      let mouthFrame = 0;
+      trackInterval(() => {
+        mouthFrame = (mouthFrame + 1) % 4;
+        setActorFrame(mouth, `capt0001m${mouthFrame + 1}`, 88, 88, 177, 176);
+        mouth.hidden = false;
+      }, 110);
+    }
+    waitForEndingAudio(voice, 11500, startTackle);
+  });
+}
+
+function showIntroNews() {
+  const crime = state.scenario;
+  const segments = [
+    { library: 'INTRO', base: 21, mouth: 24, mouthCount: 5, sound: `intro${crime}1`, label: 'TV-uutiset · Rikostapaus' },
+    { library: 'INTRO', static: true },
+    { library: 'INTRO', base: 21, inset: 30, mouth: 24, mouthCount: 5, sound: `intro${crime}2`, label: 'TV-uutiset · Professorin rikos' },
+    { library: 'INTRO', base: 31, mouth: 32, mouthCount: 5, sound: `intro${crime}3`, label: 'Rikospaikalta' },
+    { library: 'INTRO', base: 21, inset: 29, mouth: 24, mouthCount: 5, sound: `intro${crime}4`, label: 'TV-uutiset · Etsivät aloittavat jäljityksen' },
+  ];
+  showBroadcast('intro', segments, () => { view = 'map'; openCity(); });
+}
+
+function showNewsEnding(detective) {
+  const titleValue = state.crimes * 2 + state.time / 60 + 6 * (3 - state.level);
+  const rank = titleValue < 11 ? 1 : titleValue < 20 ? 2 : titleValue < 38 ? 3 : 4;
+  const randomSound = stem => `${stem}${1 + Math.floor(Math.random() * 3)}`;
+  const segments = [
+    { base: 21, mouth: 24, mouthCount: 5, sound: randomSound('sucess1'), label: 'TV-uutiset · Professori on saatu kiinni' },
+    { static: true },
+    { base: 21, inset: 29, mouth: 24, mouthCount: 5, sound: randomSound('sucess4'), label: 'Seuraavaksi poliisipäällikön kommentit' },
+    { base: 31, mouth: 32, mouthCount: 6, sound: randomSound('sucess2'), label: 'Poliisipäällikön kommentit' },
+    { base: 21, mouth: 24, mouthCount: 5, sound: `sucess3${rank}`, label: 'TV-uutiset · Kiitos etsiville' },
+  ];
+  showBroadcast('news', segments, () => showVictoryResult(detective));
+}
+
+function showBroadcast(kind, segments, onDone) {
+  view = kind;
+  showPanel(`<div class="news-heading"><h2>TV-uutiset</h2><button id="skip-news">${kind === 'intro' ? 'Aloita jäljitys' : 'Näytä tulokset'}</button></div>
+    <div class="news-stage" role="img" aria-label="TV-uutislähetys">
+      <img class="news-base" alt="" /><img class="news-inset" alt="" hidden /><img class="news-mouth" alt="" hidden />
+      <div class="news-lower-third"></div></div>
+    <p class="ending-caption" aria-live="polite"></p>`, 'news-panel');
+  const stage = overlay.querySelector('.news-stage');
+  const base = stage.querySelector('.news-base');
+  const inset = stage.querySelector('.news-inset');
+  const mouth = stage.querySelector('.news-mouth');
+  const lowerThird = stage.querySelector('.news-lower-third');
+  const caption = overlay.querySelector('.ending-caption');
+  const done = () => { activeAudio?.pause(); onDone(); };
+  overlay.querySelector('#skip-news').addEventListener('click', done);
+  preloadImages(segments.flatMap(segment => {
+    const library = segment.library || 'SUCCESS';
+    const mouths = segment.mouth ? Array.from({ length: segment.mouthCount }, (_, i) => segment.mouth + i) : [];
+    const members = [segment.base, segment.inset, ...mouths, ...(segment.static ? [11, 12, 13, 14] : [])];
+    return members.filter(Boolean).map(member => imagePath(library, `#${member}`));
+  }));
+  let index = 0;
+  const playNext = () => {
+    if (view !== kind) return;
+    stopAnimations();
+    const segment = segments[index++];
+    if (!segment) { done(); return; }
+    const library = segment.library || 'SUCCESS';
+    mouth.hidden = true;
+    inset.hidden = true;
+    if (segment.static) {
+      stage.classList.add('news-static');
+      base.hidden = true;
+      lowerThird.textContent = '';
+      caption.textContent = 'Uutislähetys jatkuu.';
+      const noiseFrames = [11, 12, 13, 14];
+      let noise = 0;
+      stage.style.backgroundImage = `url("${imagePath(library, '#11')}")`;
+      if (!reducedMotion.matches) trackInterval(() => {
+        noise = (noise + 1) % noiseFrames.length;
+        stage.style.backgroundImage = `url("${imagePath(library, `#${noiseFrames[noise]}`)}")`;
+      }, 110);
+      playSound('brus');
+      trackTimeout(playNext, reducedMotion.matches ? 300 : 900);
+      return;
+    }
+    stage.classList.remove('news-static');
+    stage.style.backgroundImage = '';
+    base.hidden = false;
+    base.src = imagePath(library, `#${segment.base}`);
+    if (segment.inset) {
+      inset.src = imagePath(library, `#${segment.inset}`);
+      inset.style.cssText = castFrameStyle(library, segment.inset);
+      inset.hidden = false;
+    }
+    lowerThird.textContent = segment.label;
+    caption.textContent = segment.label;
+    if (!reducedMotion.matches) {
+      let mouthFrame = 0;
+      trackInterval(() => {
+        mouthFrame = (mouthFrame + 1) % segment.mouthCount;
+        const member = segment.mouth + mouthFrame;
+        mouth.src = imagePath(library, `#${member}`);
+        mouth.style.cssText = castFrameStyle(library, member);
+        mouth.hidden = false;
+      }, 95);
+    }
+    const voice = playSound(segment.sound);
+    waitForEndingAudio(voice, 18000, playNext);
+  };
+  playNext();
+}
+
+function showVictoryResult(detective) {
+  activeAudio?.pause();
   view = 'end';
   const points = (10 - state.crimes) * 350 + (4000 - state.time) + 600 * state.level;
-  showPanel(`<h1>Professori on kiinni!</h1><p>Etsivä ${detective + 1} tavoitti hänet kaupungissa ${html(agentTown(state.criminal))}.</p>
+  showPanel(`<h1>Professori on kiinni!</h1><p>Etsivä ${detective} tavoitti hänet kaupungissa ${html(agentTown(state.criminal))}.</p>
     <p>Aika: ${Math.floor(state.time / 60)}:${String(state.time % 60).padStart(2, '0')} · Rikoksia: ${state.crimes} · Pisteet: ${points}</p>
     <button id="again">Uusi peli</button>`);
   overlay.querySelector('#again').addEventListener('click', menu);
@@ -694,32 +1039,76 @@ function tick() {
 }
 
 canvas.addEventListener('click', event => {
-  if (!state || view !== 'map' || draggingY !== null) return;
+  if (!state || view !== 'map' || performance.now() < suppressMapClickUntil) return;
   const bounds = canvas.getBoundingClientRect();
   const x = (event.clientX - bounds.left) * canvas.width / bounds.width;
   const y = (event.clientY - bounds.top) * canvas.height / bounds.height;
-  const selected = state.detectives.findIndex(agent => { const point = agentPosition(agent); return Math.hypot(point.x - x, point.y - state.scroll * 10 - y) < 20; });
+  const touch = event.pointerType === 'touch' || window.matchMedia('(pointer: coarse)').matches;
+  const hitRadius = Math.max(20, (touch ? 26 : 20) * canvas.width / bounds.width);
+  let selected = -1;
+  let closest = hitRadius;
+  state.detectives.forEach((agent, index) => {
+    const point = agentPosition(agent);
+    const distance = Math.hypot(point.x - x, point.y - state.scroll * 10 - y);
+    if (distance < closest) { selected = index; closest = distance; }
+  });
   if (selected >= 0) { state.selected = selected; updateSidebar(); if (!state.detectives[selected].routeId) openCity(); return; }
   const nearTown = game.towns.find(town => Math.hypot(town.x - x, town.y - state.scroll * 10 - y) < 12);
   if (nearTown) statusNode.textContent = nearTown.name;
 });
+function scrollMap(delta) {
+  if (!state || view !== 'map') return;
+  state.scroll = Math.max(1, Math.min(87, state.scroll + delta));
+  drawMap();
+  save();
+}
+mapNorthButton.addEventListener('click', () => scrollMap(-8));
+mapSouthButton.addEventListener('click', () => scrollMap(8));
 canvas.addEventListener('wheel', event => {
   if (!state || view !== 'map') return;
   event.preventDefault();
-  state.scroll = Math.max(1, Math.min(87, state.scroll + Math.sign(event.deltaY) * 3));
-  drawMap();
+  scrollMap(Math.sign(event.deltaY) * 3);
 }, { passive: false });
-canvas.addEventListener('pointerdown', event => { draggingY = event.clientY; });
-canvas.addEventListener('pointerup', event => {
-  if (!state || draggingY === null || view !== 'map') { draggingY = null; return; }
-  const difference = draggingY - event.clientY;
-  if (Math.abs(difference) > 8) { state.scroll = Math.max(1, Math.min(87, state.scroll + Math.round(difference / 10))); drawMap(); }
-  draggingY = null;
+canvas.addEventListener('pointerdown', event => {
+  if (!state || view !== 'map' || event.button !== 0) return;
+  mapDrag = { id: event.pointerId, startY: event.clientY, startScroll: state.scroll, moved: false };
+  canvas.setPointerCapture(event.pointerId);
 });
+function moveMapPointer(event) {
+  if (!mapDrag || mapDrag.id !== event.pointerId || !state || view !== 'map') return;
+  const distance = mapDrag.startY - event.clientY;
+  if (Math.abs(distance) > 6) mapDrag.moved = true;
+  if (!mapDrag.moved) return;
+  const scale = canvas.height / canvas.getBoundingClientRect().height;
+  state.scroll = Math.max(1, Math.min(87, Math.round(mapDrag.startScroll + distance * scale / 10)));
+  drawMap();
+}
+canvas.addEventListener('pointermove', moveMapPointer);
+canvas.addEventListener('pointerup', event => {
+  if (!mapDrag || mapDrag.id !== event.pointerId) return;
+  moveMapPointer(event);
+  if (mapDrag.moved) { suppressMapClickUntil = performance.now() + 300; save(); }
+  mapDrag = null;
+});
+canvas.addEventListener('pointercancel', () => { mapDrag = null; });
 document.querySelector('#new-game').addEventListener('click', menu);
+debugShowProfessorInput.addEventListener('change', () => {
+  debugShowProfessor = debugShowProfessorInput.checked;
+  localStorage.setItem(DEBUG_STORAGE_KEY, String(debugShowProfessor));
+  if (debugShowProfessor) centerProfessorOnMap();
+  else updateProfessorBeacon();
+});
+debugCenterProfessorButton.addEventListener('click', centerProfessorOnMap);
+document.addEventListener('click', event => {
+  if (debugMenu.open && !debugMenu.contains(event.target)) debugMenu.open = false;
+});
+for (const eventName of ['pointerdown', 'keydown']) document.addEventListener(eventName, () => {
+  if (soundEnabled && cityAmbience?.paused) cityAmbience.play().catch(() => {});
+});
 document.querySelector('#sound-toggle').addEventListener('click', event => {
   soundEnabled = !soundEnabled;
   if (!soundEnabled) activeAudio?.pause();
+  syncCityAmbience();
   event.target.textContent = soundEnabled ? 'Äänet päällä' : 'Äänet pois';
 });
 radarButton.addEventListener('click', () => {
@@ -731,10 +1120,16 @@ radarButton.addEventListener('click', () => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && (view === 'city' || view === 'dialog')) { view = 'map'; clearOverlay(); }
-  if (!state || view !== 'map') return;
+  if (!state || view !== 'map' || event.target !== canvas) return;
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    state.scroll = Math.max(1, Math.min(87, state.scroll + (event.key === 'ArrowUp' ? -3 : 3)));
-    drawMap(); event.preventDefault();
+    scrollMap(event.key === 'ArrowUp' ? -5 : 5);
+    event.preventDefault();
+  }
+  if (/^[123]$/.test(event.key)) {
+    const index = Number(event.key) - 1;
+    selectDetective(index);
+    if (!state.detectives[index].routeId) openCity();
+    event.preventDefault();
   }
 });
 

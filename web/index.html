@@ -2,23 +2,23 @@
 <html lang="fi">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Suomi-seikkailu – selainprototyyppi</title>
-    <link rel="stylesheet" href="style.css?v=9" />
+    <link rel="stylesheet" href="style.css?v=19" />
   </head>
   <body>
     <main class="shell">
       <header class="topbar">
         <div><strong>Suomi-seikkailu</strong><span class="tag">Pelattava prototyyppi</span></div>
-        <div class="top-actions"><button id="sound-toggle" type="button">Äänet päällä</button><button id="new-game" type="button">Uusi peli</button></div>
+        <div class="top-actions"><details id="debug-menu" class="debug-menu"><summary>Debug</summary><div class="debug-popover"><strong>Debug-valikko</strong><label><input id="debug-show-professor" type="checkbox" aria-label="Näytä Professori jatkuvasti" /> Näytä Professori jatkuvasti</label><p id="debug-professor-status">Aloita peli nähdäksesi sijainnin.</p><button id="debug-center-professor" type="button" aria-label="Keskitä kartta Professoriin" disabled>Keskitä kartta Professoriin</button></div></details><button id="sound-toggle" type="button">Äänet päällä</button><button id="new-game" type="button">Uusi peli</button></div>
       </header>
       <section class="game-layout" aria-label="Pelikenttä">
-        <div class="map-wrap"><canvas id="map" width="540" height="480" aria-label="Suomen kartta"></canvas><div id="destination-highlight" class="destination-highlight" aria-hidden="true"><span class="destination-name"></span></div><span id="clock" class="map-clock">0:00</span><div id="map-hint">Klikkaa kartalla olevaa etsivää avataksesi kaupunkinäkymän.</div></div>
+        <div class="map-wrap"><canvas id="map" width="540" height="480" tabindex="0" aria-label="Suomen kartta. Selaa nuolilla ja valitse etsivä numeroilla 1–3 tai etsivälistasta."></canvas><div id="professor-beacon" class="professor-beacon" aria-hidden="true"><span class="beacon-wave"></span><span class="beacon-wave"></span><span class="beacon-wave"></span><span class="beacon-core"></span></div><div id="destination-highlight" class="destination-highlight" aria-hidden="true"><span class="destination-name"></span></div><span id="clock" class="map-clock">0:00</span><div class="map-pan-controls" role="group" aria-label="Selaa karttaa"><button id="map-north" type="button" aria-label="Kartta pohjoiseen" title="Kartta pohjoiseen">▲</button><button id="map-south" type="button" aria-label="Kartta etelään" title="Kartta etelään">▼</button></div><div id="map-hint">Valitse etsivä kartalta tai etsivälistasta. Selaa karttaa vetämällä tai nuolilla.</div></div>
         <aside class="sidebar"><div class="sidebar-title">Etsivät</div><div id="detectives"></div><button id="radar" type="button">Tutkain</button><p id="status"></p></aside>
       </section>
       <div id="overlay" class="overlay hidden" role="dialog" aria-modal="true"></div>
       <footer>Prototyyppi käyttää alkuperäisestä ISOsta purettuja kuvia, ääniä, reittejä ja keskusteluja. Peli tallentuu selaimeen.</footer>
     </main>
-    <script type="module" src="app.js?v=18"></script>
+    <script type="module" src="app.js?v=29"></script>
   </body>
 </html>
