@@ -640,7 +640,7 @@ function openDialog(id, page = 1) {
       <div class="dialog-body"><div class="dialog-text">${html(current.text)}</div>
         <div class="reply-list">${replies.map((reply, index) => {
           const destination = replyDestination(reply, pages);
-          return `<button type="button" data-reply="${index}" ${destination ? `data-destination="${destination}"` : ''}>${html(reply.text)}${destination ? `<small class="reply-destination">Määränpää: ${html(towns.get(destination)?.name)}</small>` : ''}</button>`;
+          return `<button type="button" data-reply="${index}" ${destination ? `data-destination="${destination}"` : ''}>${html(reply.text)}</button>`;
         }).join('')}</div></div></div>`, `dialog-panel agent-${state.selected + 1}`);
   overlay.querySelectorAll('[data-reply]').forEach(button => button.addEventListener('click', () => chooseReply(replies[Number(button.dataset.reply)])));
   const updatePreview = () => {

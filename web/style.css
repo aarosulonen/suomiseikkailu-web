@@ -91,7 +91,6 @@ canvas:focus-visible { outline: 3px solid #ffe385; outline-offset: -4px; }
 .dialog-panel .reply-list { margin: 0; gap: 0; }
 .dialog-panel .reply-list button { padding: 9px 3px; color: #2d2419; background: transparent; border: 0; border-top: 1px solid #c9b87d; border-radius: 0; font: 17px Georgia, serif; }
 .dialog-panel .reply-list button:hover, .dialog-panel .reply-list button:focus-visible { color: #8d1729; background: #ffdf80; outline: 2px solid var(--agent-accent); }
-.dialog-panel .reply-destination { display: none; color: #614929; font: 12px Verdana, sans-serif; }
 footer { padding: 10px 2px; font-size: 11px; line-height: 1.4; color: #aaa58e; }
 .panel.capture-panel { width: min(620px, 100%); border-color: var(--agent-accent); }
 .capture-scene { position: relative; width: min(100%, 470px); aspect-ratio: 177 / 176; margin: 12px auto; overflow: hidden; outline: 4px solid var(--agent-accent); background: #777; image-rendering: pixelated; }
@@ -167,7 +166,6 @@ footer { padding: 10px 2px; font-size: 11px; line-height: 1.4; color: #aaa58e; }
   .dialog-body { padding: 12px; }
   .dialog-panel .dialog-text { font-size: 18px; }
   .dialog-panel .reply-list button { min-height: 44px; font-size: 17px; }
-  .dialog-panel .reply-destination { display: block; margin-top: 4px; }
   .menu-logo { max-height: 32dvh; object-fit: contain; }
   .choice-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   footer { padding: 12px; }
@@ -189,7 +187,4 @@ footer { padding: 10px 2px; font-size: 11px; line-height: 1.4; color: #aaa58e; }
   .dialog-layout { grid-template-columns: minmax(0, 45dvh) minmax(0, 1fr); }
   .portrait-stage { width: 100%; }
   .capture-scene { width: min(100%, 70dvh); }
-}
-@media (pointer: coarse) and (min-width: 601px) {
-  .dialog-panel .reply-destination { display: block; margin-top: 4px; }
 }
