@@ -11,7 +11,7 @@ Tämä kuvaus yhdistää palautetusta Lingo-koodista näkyvän toiminnan ja pela
 5. Kaupunkinäkymässä voi napsauttaa ihmisiä ja keskustella heidän kanssaan. Vastaukset voivat paljastaa, onko roisto käynyt kaupungissa, millä hän lähti ja mihin. Osa keskusteluvaihtoehdoista riippuu vihjeen iästä ja etsivän rahamäärästä. Samoissa keskusteluissa ostetaan matkalippuja valituille reiteille.
 6. Osa kaupunkinäkymän muista klikattavista hahmoista tai esineistä antaa erillisiä ääni- ja kuvavihjeitä.
 7. Professori välttelee etsiviä, jättää jälkiä ja voi tehdä uusia rikoksia. Poliisin faksit ja myöhemmin saatava tutka auttavat jäljityksessä.
-8. Kierros päättyy etsivän tavoittaessa Professorin tai aikarajan ylittyessä. Voitossa lasketaan pisteet ajasta, rikosten määrästä ja vaikeustasosta.
+8. Kierros päättyy etsivän tavoittaessa Professorin, aikarajan ylittyessä tai kaikkien etsivien jäädessä ilman mahdollista matkaa. Ilmainen kyyti pitää jäljityksen käynnissä. Voitossa lasketaan pisteet ajasta, rikosten määrästä ja vaikeustasosta.
 
 ## Varmistuksen tila
 

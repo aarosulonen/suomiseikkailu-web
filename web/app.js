@@ -1,3 +1,5 @@
+import { makeReplay, ensureReplay, recordRouteStart, recordRouteEnd, finishReplay, replayActorAt, replayActorTrail, replayMoments } from './replay.mjs';
+
 const canvas = document.querySelector('#map');
 const context = canvas.getContext('2d');
 const mapNorthButton = document.querySelector('#map-north');
@@ -14,7 +16,7 @@ const debugShowProfessorInput = document.querySelector('#debug-show-professor');
 const debugProfessorStatus = document.querySelector('#debug-professor-status');
 const debugCenterProfessorButton = document.querySelector('#debug-center-professor');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const game = await fetch('./game-data.json?v=7').then(response => {
+const game = await fetch('./game-data.json?v=8').then(response => {
   if (!response.ok) throw new Error('Peliaineistoa ei voitu ladata. Käynnistä paikallinen verkkopalvelin.');
   return response.json();
 });
@@ -26,6 +28,7 @@ const DEBUG_STORAGE_KEY = 'suomi-seikkailu-debug-professor-v1';
 const levelMoney = { 1: 5000, 2: 1400, 3: 900 };
 const waitByLevel = { 1: 54, 2: 35, 3: 20 };
 const markerColors = ['#d71b38', '#2686c3', '#1fa25c'];
+const replayColors = ['#ff5168', '#5ac7ff', '#60e292', '#ffe06f'];
 let state = null;
 let view = 'menu';
 let dialog = null;
@@ -48,7 +51,7 @@ function html(value) {
 
 function imagePath(library, name) {
   const path = game.assets[`${library.toLowerCase()}:${String(name).toLowerCase()}`];
-  return path ? `${path}?v=7` : undefined;
+  return path ? `${path}?v=8` : undefined;
 }
 
 function loadImage(path) {
@@ -290,6 +293,7 @@ function startGame(level) {
     blockedMode: 0, criminalWaitUntil: scenario.time + waitByLevel[level],
     finished: false,
   };
+  state.replay = makeReplay(state, towns);
   view = 'map';
   selectDetective(state.selected);
   showIntroNews();
@@ -310,10 +314,12 @@ function menu() {
     try {
       state = JSON.parse(localStorage.getItem(STORAGE_KEY));
       if (!state?.detectives || !state?.townData) throw new Error('Tallenne on virheellinen');
+      ensureReplay(state, towns);
       view = 'map';
       clearOverlay();
       updateSidebar();
       drawMap();
+      if (!checkCapture()) checkStranded();
     } catch {
       localStorage.removeItem(STORAGE_KEY);
       menu();
@@ -348,6 +354,25 @@ function updateSidebar() {
   statusNode.textContent = state.criminal.routeId ? 'Professori on liikkeellä. Etsi vihjeitä kaupungeista.' : 'Professori voi vaihtaa kaupunkia milloin tahansa.';
 }
 
+function movingDetectiveFrame(agent, index) {
+  const route = routes.get(agent.routeId);
+  if (!route || !Number.isInteger(route.mode) || route.mode < 1 || route.mode > 6) return null;
+  let waypoint = agent.waypoint;
+  let target = route.points[waypoint];
+  while (target && Math.hypot(target[0] / 100 - agent.x, target[1] / 100 - 10 - agent.y) < 0.01) {
+    target = route.points[++waypoint];
+  }
+  if (!target) return null;
+  const dx = target[0] / 100 - agent.x;
+  const dy = target[1] / 100 - 10 - agent.y;
+  const sector = (Math.round(Math.atan2(dx, -dy) * 6 / Math.PI) + 12) % 12;
+  const direction = sector || 12;
+  const member = direction + 12 * (route.mode - 1) + 100 * index;
+  const frame = game.mapFrames?.[member];
+  const image = loadImage(imagePath('MAP_OBJ', `#${member}`));
+  return frame && image ? { frame, image } : null;
+}
+
 function drawMap() {
   context.clearRect(0, 0, canvas.width, canvas.height);
   mapNorthButton.disabled = !state || state.scroll <= 1;
@@ -365,6 +390,21 @@ function drawMap() {
     const position = agentPosition(agent);
     const y = position.y - state.scroll * 10;
     if (y < -20 || y > 500) return;
+    if (agent.routeId) {
+      const sprite = movingDetectiveFrame(agent, index);
+      if (sprite) {
+        const [anchorX, anchorY, width, height] = sprite.frame;
+        const x = position.x - anchorX;
+        const top = y - anchorY;
+        if (index === state.selected) {
+          context.strokeStyle = '#ffe17d';
+          context.lineWidth = 2;
+          context.strokeRect(x - 2, top - 2, width + 4, height + 4);
+        }
+        context.drawImage(sprite.image, x, top);
+        return;
+      }
+    }
     const radius = index === state.selected ? 11 : 9;
     context.fillStyle = '#10140e'; context.fillRect(position.x - radius - 2, y - radius - 2, radius * 2 + 4, radius * 2 + 4);
     context.fillStyle = markerColors[index]; context.fillRect(position.x - radius, y - radius, radius * 2, radius * 2);
@@ -575,9 +615,8 @@ function openCity(announce = true) {
   save();
 }
 
-function allowedReply(reply) {
+function allowedReply(reply, agent = state.detectives[state.selected]) {
   const parts = reply.condition.split(',').map(part => part.trim().toLowerCase());
-  const agent = state.detectives[state.selected];
   const clue = townData(agent.town);
   for (let index = 0; index + 1 < parts.length; index += 2) {
     const [condition, value] = [parts[index], lingoNumber(parts[index + 1])];
@@ -592,6 +631,50 @@ function allowedReply(reply) {
     if (condition === 'c_transport' && (clue[2] !== value || state.time - clue[0] > 600)) return false;
     if (condition === 'c_goaltown' && (clue[1] !== value || state.time - clue[0] > 600)) return false;
   }
+  return true;
+}
+
+function canDetectiveTravel(agent) {
+  if (agent.routeId) return true;
+  const town = towns.get(agent.town);
+  if (!town) return false;
+  return town.actors.some(actor => {
+    if (townData(agent.town)[5] === actor.sprite) return false;
+    const pages = game.dialogs[actor.dialog];
+    if (!pages?.length) return false;
+    const visited = new Set();
+    const canReachRoute = (pageNumber, money) => {
+      const key = `${pageNumber}:${money}`;
+      if (visited.has(key) || !pages[pageNumber - 1]) return false;
+      visited.add(key);
+      return pages[pageNumber - 1].replies.some(reply => {
+        if (!allowedReply(reply, { ...agent, money })) return false;
+        const remaining = money + (replyNumber(reply.effect, 'money') || 0);
+        if (remaining < 0) return false;
+        const parts = reply.effect.split(',').map(part => part.trim().toLowerCase());
+        const linkIndex = parts.indexOf('link');
+        const link = linkIndex < 0 ? null : parts[linkIndex + 1];
+        const routeId = replyNumber(reply.effect, 'movement');
+        if (routeId && (!link || link === '#movement')) {
+          const route = routes.get(routeId);
+          if (route?.from === agent.town && route.points.length >= 2) return true;
+        }
+        const nextPage = Number(link);
+        return Number.isInteger(nextPage) && nextPage > 0 && canReachRoute(nextPage, remaining);
+      });
+    };
+    return canReachRoute(1, agent.money);
+  });
+}
+
+function checkStranded() {
+  if (state.finished || state.detectives.some(canDetectiveTravel)) return false;
+  state.finished = true;
+  localStorage.removeItem(STORAGE_KEY);
+  activeAudio?.pause();
+  view = 'end';
+  showPanel('<h1>Professori pääsi pakoon</h1><p>Etsivien matkakassat eivät enää riitä kaupungista lähtemiseen, eikä ilmaista kyytiä ole tarjolla.</p><button id="again">Uusi peli</button>');
+  overlay.querySelector('#again').addEventListener('click', menu);
   return true;
 }
 
@@ -674,11 +757,14 @@ function chooseReply(reply) {
   }
   if (movement && (nextPage === '#movement' || !nextPage)) {
     if (!startRoute(agent, movement)) {
+      if (checkCapture() || checkStranded()) return;
       openDialog(dialog.id, dialog.page);
       return;
     }
+    if (checkCapture() || checkStranded()) return;
     view = 'map'; clearOverlay(); updateSidebar(); save(); return;
   }
+  if (checkCapture() || checkStranded()) return;
   if (nextPage === '#town') { openCity(false); return; }
   if (nextPage === '#movement') { view = 'map'; clearOverlay(); return; }
   if (nextPage && Number.isInteger(Number(nextPage))) { openDialog(dialog.id, Number(nextPage)); return; }
@@ -692,14 +778,15 @@ function startRoute(agent, routeId, quiet = false) {
   agent.waypoint = 1;
   agent.x = route.points[0][0] / 100;
   agent.y = route.points[0][1] / 100 - 10;
+  recordRouteStart(state, agent === state.criminal ? 3 : state.detectives.indexOf(agent), routeId, agent, towns);
   if (!quiet) playSound(`move${route.mode}`);
   return true;
 }
 
 function moveAgent(agent, isCriminal = false) {
-  if (!agent.routeId) return;
+  if (!agent.routeId) return false;
   const route = routes.get(agent.routeId);
-  if (!route) { agent.routeId = 0; return; }
+  if (!route) { agent.routeId = 0; return true; }
   let allowance = route.speed / 100;
   while (allowance > 0 && agent.routeId) {
     const point = route.points[agent.waypoint];
@@ -709,9 +796,10 @@ function moveAgent(agent, isCriminal = false) {
       agent.waypoint = 0;
       const destination = towns.get(route.to);
       agent.x = destination.x; agent.y = destination.y;
+      recordRouteEnd(state, isCriminal ? 3 : state.detectives.indexOf(agent), agent, towns);
       if (isCriminal) criminalArrived();
       else playSound(`a${state.detectives.indexOf(agent) + 1}_ready${Math.ceil(Math.random() * 3)}`);
-      break;
+      return true;
     }
     const targetX = point[0] / 100;
     const targetY = point[1] / 100 - 10;
@@ -724,6 +812,7 @@ function moveAgent(agent, isCriminal = false) {
       allowance = 0;
     }
   }
+  return false;
 }
 
 function criminalArrived() {
@@ -784,12 +873,14 @@ function chooseCriminalRoute() {
 }
 
 function checkCapture() {
-  if (state.criminal.routeId) return;
+  if (state.criminal.routeId) return false;
   const detective = state.detectives.findIndex(agent => !agent.routeId && agent.town === state.criminal.town);
-  if (detective < 0) return;
+  if (detective < 0) return false;
   state.finished = true;
+  finishReplay(state, 'win', towns);
   localStorage.removeItem(STORAGE_KEY);
   showCaptureEnding(detective + 1);
+  return true;
 }
 
 function waitForEndingAudio(audio, fallbackSeconds, next, silentDelay = 2200) {
@@ -989,8 +1080,128 @@ function showVictoryResult(detective) {
   const points = (10 - state.crimes) * 350 + (4000 - state.time) + 600 * state.level;
   showPanel(`<h1>Professori on kiinni!</h1><p>Etsivä ${detective} tavoitti hänet kaupungissa ${html(agentTown(state.criminal))}.</p>
     <p>Aika: ${Math.floor(state.time / 60)}:${String(state.time % 60).padStart(2, '0')} · Rikoksia: ${state.crimes} · Pisteet: ${points}</p>
-    <button id="again">Uusi peli</button>`);
+    <div class="panel-actions"><button id="watch-replay">Katso takaa-ajo</button><button id="again">Uusi peli</button></div>`);
+  overlay.querySelector('#watch-replay').addEventListener('click', () => showChaseReplay(() => showVictoryResult(detective)));
   overlay.querySelector('#again').addEventListener('click', menu);
+}
+
+function showLossResult() {
+  view = 'end';
+  showPanel('<h1>Professori pääsi pakoon</h1><p>Etsivien aika loppui. Voit aloittaa uuden jäljityksen.</p><div class="panel-actions"><button id="watch-replay">Katso takaa-ajo</button><button id="again">Uusi peli</button></div>');
+  overlay.querySelector('#watch-replay').addEventListener('click', () => showChaseReplay(showLossResult));
+  overlay.querySelector('#again').addEventListener('click', menu);
+}
+
+function drawChaseReplay(replay, replayCanvas, time, mapImage) {
+  const ctx = replayCanvas.getContext('2d');
+  ctx.clearRect(0, 0, replayCanvas.width, replayCanvas.height);
+  if (mapImage?.naturalWidth) ctx.drawImage(mapImage, 0, 0, 540, 1365, 0, 0, 540, 1365);
+  else { ctx.fillStyle = '#516b41'; ctx.fillRect(0, 0, 540, 1365); }
+  replay.actors.forEach((actor, index) => {
+    ctx.beginPath();
+    for (const points of replayActorTrail(replay, index, time, routes)) {
+      if (!points.length) continue;
+      ctx.moveTo(points[0].x, points[0].y);
+      for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#101813';
+    ctx.lineWidth = 14;
+    ctx.stroke();
+    ctx.strokeStyle = replayColors[index];
+    ctx.lineWidth = 9;
+    ctx.stroke();
+  });
+  const positions = replay.actors.map((_, index) => replayActorAt(replay, index, time, routes));
+  positions.forEach((position, index) => {
+    const neighbors = positions.slice(0, index).filter(other => Math.hypot(other.x - position.x, other.y - position.y) < 20).length;
+    const x = position.x + neighbors * 24;
+    const y = position.y - neighbors * 20;
+    if (time >= replay.endTime && replay.outcome === 'win' &&
+        Math.hypot(position.x - positions[3].x, position.y - positions[3].y) < 2) {
+      ctx.beginPath(); ctx.arc(position.x, position.y, 28, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fff6ad'; ctx.lineWidth = 4; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(x, y, 19, 0, Math.PI * 2);
+    ctx.fillStyle = '#101813'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI * 2);
+    ctx.fillStyle = replayColors[index]; ctx.fill();
+    ctx.fillStyle = '#111710';
+    ctx.font = 'bold 19px Verdana'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(index === 3 ? 'P' : String(index + 1), x, y + 1);
+  });
+}
+
+function showChaseReplay(onClose) {
+  const replay = ensureReplay(state, towns);
+  view = 'replay';
+  const staticView = reducedMotion.matches;
+  showPanel(`<h2>Takaa-ajo kartalla</h2>
+    <div class="replay-layout"><canvas class="replay-map" width="540" height="1365" role="img" aria-label="Professorin ja kolmen etsivän kulkemat reitit Suomen kartalla"></canvas>
+      <div class="replay-details"><div class="replay-legend"><span><i style="--replay-color:${replayColors[0]}">1</i>Etsivä 1</span><span><i style="--replay-color:${replayColors[1]}">2</i>Etsivä 2</span><span><i style="--replay-color:${replayColors[2]}">3</i>Etsivä 3</span><span><i style="--replay-color:${replayColors[3]}">P</i>Professori</span></div>
+      ${replay.partial ? '<p class="replay-note">Tallennus aloitettiin ennen kertauksen lisäämistä. Tässä näkyvät vain sen jälkeiset liikkeet.</p>' : ''}
+      <p class="replay-time" aria-live="off"></p><progress class="replay-progress" max="100" value="0" aria-label="Takaa-ajon eteneminen"></progress>
+      <p class="replay-caption" aria-live="polite"></p>
+      <div class="panel-actions">${staticView ? '' : '<button id="replay-restart">Alusta kertaus</button><button id="replay-pause">Tauko</button>'}<button id="replay-close">Takaisin tuloksiin</button></div>
+      </div></div>`, 'replay-panel');
+  const replayCanvas = overlay.querySelector('.replay-map');
+  const timeNode = overlay.querySelector('.replay-time');
+  const progressNode = overlay.querySelector('.replay-progress');
+  const captionNode = overlay.querySelector('.replay-caption');
+  const pauseButton = overlay.querySelector('#replay-pause');
+  const moments = replayMoments(replay, routes, towns);
+  const startTime = replay.startTime;
+  const endTime = replay.endTime ?? state.time;
+  const span = Math.max(1, endTime - startTime);
+  const durationMs = 20000;
+  const mapImage = new Image();
+  mapImage.src = imagePath('INTFACE', 'map');
+  let elapsed = staticView ? durationMs : 0;
+  let startedAt = performance.now();
+  let frameId = 0;
+  let running = false;
+  const stop = () => { cancelAnimationFrame(frameId); running = false; animationStops.delete(stop); };
+  const render = () => {
+    const progress = Math.min(1, elapsed / durationMs);
+    const time = startTime + span * progress;
+    drawChaseReplay(replay, replayCanvas, time, mapImage);
+    timeNode.textContent = `Peliaika ${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`;
+    progressNode.value = progress * 100;
+    const moment = moments.findLast(item => item.time <= time && time - item.time < 100);
+    const caption = progress >= 1
+      ? replay.outcome === 'win' ? 'Professori jäi kiinni. Tässä koko takaa-ajo!' : 'Professori pääsi pakoon. Etsivät tekivät parhaansa!'
+      : moment?.text || 'Neljä kulkijaa, yksi Suomen kartta…';
+    if (captionNode.textContent !== caption) captionNode.textContent = caption;
+  };
+  const animate = now => {
+    if (view !== 'replay' || !replayCanvas.isConnected) { stop(); return; }
+    elapsed = Math.min(durationMs, now - startedAt);
+    render();
+    if (elapsed < durationMs) frameId = requestAnimationFrame(animate);
+    else { stop(); pauseButton.textContent = 'Toista uudelleen'; }
+  };
+  const play = () => {
+    if (staticView) return;
+    if (running) stop();
+    startedAt = performance.now() - elapsed;
+    running = true;
+    animationStops.add(stop);
+    pauseButton.textContent = 'Tauko';
+    frameId = requestAnimationFrame(animate);
+  };
+  mapImage.onload = () => { if (view === 'replay' && replayCanvas.isConnected) render(); };
+  overlay.querySelector('#replay-restart')?.addEventListener('click', () => {
+    elapsed = 0; render(); play();
+  });
+  pauseButton?.addEventListener('click', () => {
+    if (elapsed >= durationMs) { elapsed = 0; render(); play(); return; }
+    if (running) { elapsed = Math.min(durationMs, performance.now() - startedAt); stop(); render(); pauseButton.textContent = 'Jatka'; }
+    else play();
+  });
+  overlay.querySelector('#replay-close').addEventListener('click', () => { stop(); onClose(); });
+  render();
+  if (!staticView) play();
 }
 
 function showMessage(message) {
@@ -1016,20 +1227,21 @@ function events() {
   if (time === 2250 || time === 2500 + 500 * level) pendingMessage = { title: 'Faksi päämajasta', text: 'Aika käy vähiin. Ottakaa Professori kiinni!' };
   if (time > 2750 + 500 * level) {
     state.finished = true;
+    finishReplay(state, 'loss', towns);
     localStorage.removeItem(STORAGE_KEY);
-    view = 'end';
-    showPanel('<h1>Professori pääsi pakoon</h1><p>Etsivien aika loppui. Voit aloittaa uuden jäljityksen.</p><button id="again">Uusi peli</button>');
-    overlay.querySelector('#again').addEventListener('click', menu);
+    showLossResult();
   }
 }
 
 function tick() {
   if (!state || view !== 'map' || state.finished) return;
   state.time++;
-  for (const agent of state.detectives) moveAgent(agent);
+  let detectiveArrived = false;
+  for (const agent of state.detectives) detectiveArrived = moveAgent(agent) || detectiveArrived;
   moveAgent(state.criminal, true);
   checkCapture();
   if (state.finished) return;
+  if (detectiveArrived && checkStranded()) return;
   if (!state.criminal.routeId && state.time >= state.criminalWaitUntil) chooseCriminalRoute();
   events();
   if (pendingMessage && view === 'map') { const message = pendingMessage; pendingMessage = null; showMessage(message); }

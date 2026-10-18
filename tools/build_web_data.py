@@ -112,6 +112,7 @@ helsinki_ticket["effect"] = "money,-55,movement,171,link,#movement"
 assets = {}
 actor_frames = {}
 town_frames = {}
+map_frames = {}
 success_frames = {}
 intro_frames = {}
 for member in CATALOG:
@@ -121,7 +122,7 @@ for member in CATALOG:
     if path:
         assets[f'{member["library"].lower()}:{member["name"].lower()}'] = "../" + path.replace("\\", "/")
         assets[f'{member["library"].lower()}:#{member["number"]}'] = "../" + path.replace("\\", "/")
-        if member["library"] in ("ACTORS", "TWN_OBJ", "SUCCESS", "INTRO") and path.lower().endswith(".png"):
+        if member["library"] in ("ACTORS", "TWN_OBJ", "MAP_OBJ", "SUCCESS", "INTRO") and path.lower().endswith(".png"):
             point = numbers(member["registrationPoint"])
             png = (ROOT / path).read_bytes()
             width, height = struct.unpack_from(">II", png, 16)
@@ -131,6 +132,8 @@ for member in CATALOG:
             else:
                 if member["library"] == "TWN_OBJ":
                     town_frames[member["number"]] = frame
+                elif member["library"] == "MAP_OBJ":
+                    map_frames[member["number"]] = frame
                 elif member["library"] == "SUCCESS":
                     success_frames[member["number"]] = frame
                 else:
@@ -157,6 +160,7 @@ data = {
     "assets": assets,
     "actorFrames": actor_frames,
     "townFrames": town_frames,
+    "mapFrames": map_frames,
     "successFrames": success_frames,
     "introFrames": intro_frames,
     "scenarios": scenarios,

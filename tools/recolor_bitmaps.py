@@ -95,12 +95,14 @@ def main():
             raise ValueError(f"Truncated BMP: {path}")
         member = int(path.stem.split("_", 1)[0])
         is_actor_sprite = path.parent.name.upper() == "ACTORS" and bool(re.fullmatch(r"(?:a[123]00[1-4]|[ap]\d+m[1-4]|capt[123]00[1-7]|capt0001m[1-4])", path.stem.split("_", 1)[-1], re.I))
+        is_detective_map_sprite = path.parent.name.upper() == "MAP_OBJ_DECOMPILED" and any(1 <= member - 100 * detective <= 72 for detective in range(3))
         is_success_sprite = path.parent.name.upper() == "SUCCESS_DECOMPILED" and bool(re.fullmatch(r"(?:studiom[1-5]|police01m[1-6])", path.stem.split("_", 1)[-1], re.I))
         is_intro_sprite = path.parent.name.upper() == "INTRO" and bool(re.fullmatch(r"(?:studiom[1-5]|reporterm[1-5])", path.stem.split("_", 1)[-1], re.I))
         is_overlay_sprite = (
             (path.parent.name.upper() == "TWN_OBJ" and 51 <= member <= 152)
             or (path.parent.name.upper() == "INTFACE" and 8 <= member <= 25)
             or is_actor_sprite
+            or is_detective_map_sprite
             or is_success_sprite
             or is_intro_sprite
         )
