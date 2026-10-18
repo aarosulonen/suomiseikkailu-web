@@ -1,4 +1,5 @@
 import { makeReplay, ensureReplay, recordRouteStart, recordRouteEnd, finishReplay, replayActorAt, replayActorTrail, replayMoments } from './replay.mjs';
+import { lingoNumber, replyMoneyResult } from './dialog-rules.mjs';
 
 const canvas = document.querySelector('#map');
 const context = canvas.getContext('2d');
@@ -449,11 +450,6 @@ function clearDestinationPreview() {
   drawMap();
 }
 
-function lingoNumber(value) {
-  const match = String(value ?? '').match(/^\s*([+-]?)\s*(\d+)/);
-  return match ? Number(`${match[1]}${match[2]}`) : null;
-}
-
 function replyNumber(source, field) {
   const parts = source.split(',').map(part => part.trim());
   for (let index = 0; index + 1 < parts.length; index += 2) {
@@ -616,6 +612,7 @@ function openCity(announce = true) {
 }
 
 function allowedReply(reply, agent = state.detectives[state.selected]) {
+  if (replyMoneyResult(reply.effect, agent.money) === null) return false;
   const parts = reply.condition.split(',').map(part => part.trim().toLowerCase());
   const clue = townData(agent.town);
   for (let index = 0; index + 1 < parts.length; index += 2) {
@@ -649,15 +646,14 @@ function canDetectiveTravel(agent) {
       visited.add(key);
       return pages[pageNumber - 1].replies.some(reply => {
         if (!allowedReply(reply, { ...agent, money })) return false;
-        const remaining = money + (replyNumber(reply.effect, 'money') || 0);
-        if (remaining < 0) return false;
+        const remaining = replyMoneyResult(reply.effect, money);
+        if (remaining === null) return false;
         const parts = reply.effect.split(',').map(part => part.trim().toLowerCase());
         const linkIndex = parts.indexOf('link');
         const link = linkIndex < 0 ? null : parts[linkIndex + 1];
         const routeId = replyNumber(reply.effect, 'movement');
         if (routeId && (!link || link === '#movement')) {
-          const route = routes.get(routeId);
-          if (route?.from === agent.town && route.points.length >= 2) return true;
+          if (routeFromTown(routeId, agent.town)) return true;
         }
         const nextPage = Number(link);
         return Number.isInteger(nextPage) && nextPage > 0 && canReachRoute(nextPage, remaining);
@@ -715,7 +711,7 @@ function openDialog(id, page = 1) {
   dialog = { id, page };
   view = 'dialog';
   const current = pages[page - 1];
-  const replies = current.replies.filter(allowedReply);
+  const replies = current.replies.filter(reply => allowedReply(reply));
   const portrait = imagePath('ACTORS', current.actor);
   const mouth = imagePath('ACTORS', `${current.actor}m1`);
   showPanel(`<div class="dialog-head"><h2>${html(agentTown(state.detectives[state.selected]))}</h2><button id="end-dialog">Lopeta keskustelu</button></div>
@@ -749,18 +745,24 @@ function chooseReply(reply) {
   for (let index = 0; index < parts.length; index += 2) {
     const command = parts[index].toLowerCase();
     const value = parts[index + 1];
-    if (command === 'money') agent.money += lingoNumber(value) || 0;
     if (command === 'movement') movement = lingoNumber(value) || 0;
-    if (command === 'info_source') townData(agent.town)[3] = value;
-    if (command === 'disappear') townData(agent.town)[5] = lingoNumber(value) || 0;
     if (command === 'link') nextPage = value;
   }
-  if (movement && (nextPage === '#movement' || !nextPage)) {
-    if (!startRoute(agent, movement)) {
-      if (checkCapture() || checkStranded()) return;
-      openDialog(dialog.id, dialog.page);
-      return;
-    }
+  const balance = replyMoneyResult(reply.effect, agent.money);
+  const startsTravel = movement && (nextPage === '#movement' || !nextPage);
+  if (!allowedReply(reply, agent) || balance === null || (startsTravel && !routeFromTown(movement, agent.town))) {
+    openDialog(dialog.id, dialog.page);
+    return;
+  }
+  agent.money = balance;
+  for (let index = 0; index < parts.length; index += 2) {
+    const command = parts[index].toLowerCase();
+    const value = parts[index + 1];
+    if (command === 'info_source') townData(agent.town)[3] = value;
+    if (command === 'disappear') townData(agent.town)[5] = lingoNumber(value) || 0;
+  }
+  if (startsTravel) {
+    startRoute(agent, movement);
     if (checkCapture() || checkStranded()) return;
     view = 'map'; clearOverlay(); updateSidebar(); save(); return;
   }
@@ -771,9 +773,14 @@ function chooseReply(reply) {
   openCity(false);
 }
 
-function startRoute(agent, routeId, quiet = false) {
+function routeFromTown(routeId, town) {
   const route = routes.get(routeId);
-  if (!route || route.from !== agent.town || route.points.length < 2) return false;
+  return route?.from === town && route.points?.length >= 2 ? route : null;
+}
+
+function startRoute(agent, routeId, quiet = false) {
+  const route = routeFromTown(routeId, agent.town);
+  if (!route) return false;
   agent.routeId = routeId;
   agent.waypoint = 1;
   agent.x = route.points[0][0] / 100;
