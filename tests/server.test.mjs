@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,7 +14,9 @@ test('serves the game at the root and only exposes the web and asset directories
 
   const web = join(assets, 'web');
   await mkdir(web);
-  for (const file of ['index.html', 'app.js', 'style.css', 'replay.mjs', 'dialog-rules.mjs']) {
+  const files = await readdir(new URL('../web/', import.meta.url));
+  const modules = files.filter(file => file.endsWith('.mjs'));
+  for (const file of ['index.html', 'app.js', 'style.css', ...modules]) {
     await copyFile(new URL(`../web/${file}`, import.meta.url), join(web, file));
   }
   await writeFile(join(web, 'game-data.json'), '{"towns":[]}');
@@ -32,8 +34,7 @@ test('serves the game at the root and only exposes the web and asset directories
 
   for (const [path, contentType] of [
     [scriptPath, /javascript/],
-    ['replay.mjs', /javascript/],
-    ['dialog-rules.mjs', /javascript/],
+    ...modules.map(file => [file, /javascript/]),
     ['style.css', /text\/css/],
     ['game-data.json?v=8', /application\/json/],
   ]) {

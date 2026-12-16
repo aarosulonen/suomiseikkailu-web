@@ -1,21 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import { lingoNumber, replyMoneyResult } from '../web/dialog-rules.mjs';
+import {
+  allowedReply, applyReply, canDetectiveTravel, finishIfStranded, replyDestination,
+} from '../web/dialog-rules.mjs';
+import { advanceRoute, selectEscapeRoute } from '../web/travel.mjs';
+import { makeReplay } from '../web/replay.mjs';
 
 const ticket = { text: 'Buy ticket', condition: 'money>,50', effect: 'money,-60,movement,1,link,#movement' };
 const food = { text: 'Buy lunch', condition: '', effect: 'money,-25' };
 const freeRide = { text: 'Walk', condition: '', effect: 'movement,2,link,#movement' };
-const game = {
-  towns: [
-    { id: 1, actors: [{ sprite: 1, dialog: 1 }] },
-    { id: 2, actors: [{ sprite: 2, dialog: 2 }] },
-  ],
-  routes: [
-    { id: 1, from: 1, to: 2, points: [[0, 0], [100, 100]] },
-    { id: 2, from: 2, to: 1, points: [[100, 100], [0, 0]] },
-  ],
+const world = {
+  towns: new Map([
+    [1, { id: 1, x: 0, y: 0, actors: [{ sprite: 1, dialog: 1 }] }],
+    [2, { id: 2, x: 2, y: 0, actors: [{ sprite: 2, dialog: 2 }] }],
+  ]),
+  routes: new Map([
+    [1, { id: 1, from: 1, to: 2, mode: 1, speed: 150, points: [[0, 1000], [100, 1000], [200, 1000]] }],
+    [2, { id: 2, from: 2, to: 1, mode: 2, speed: 150, points: [[200, 1000], [0, 1000]] }],
+  ]),
+  possible: [[1], [2]],
   dialogs: {
     1: [
       { text: 'Station', replies: [{ condition: '', effect: 'link,2', text: 'Fares' }] },
@@ -25,134 +28,96 @@ const game = {
     3: [{ text: 'Cafe', replies: [food] }],
   },
 };
-const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-const appFunction = (name, next) => source.slice(source.indexOf(`function ${name}(`), source.indexOf(`function ${next}(`));
-const rules = [
-  appFunction('replyNumber', 'replyDestination'),
-  appFunction('townData', 'agentTown'),
-  appFunction('allowedReply', 'canDetectiveTravel'),
-  appFunction('canDetectiveTravel', 'checkStranded'),
-  appFunction('checkStranded', 'animateDialogSpeech'),
-  appFunction('openDialog', 'chooseReply'),
-  appFunction('chooseReply', 'routeFromTown'),
-  appFunction('routeFromTown', 'startRoute'),
-].join('\n');
 
 function fixture(town = 1, money = 0) {
   const agent = { town, money, routeId: 0, x: 0, y: 0, waypoint: 0 };
-  const calls = [];
-  const context = {
-    game,
-    towns: new Map(game.towns.map(item => [item.id, item])),
-    routes: new Map(game.routes.map(route => [route.id, route])),
-    state: {
-      time: 0,
-      selected: 0,
-      finished: false,
-      detectives: [agent],
-      townData: Array.from({ length: 41 }, () => [0, 0, 0, 0, 0, 0, 0]),
-    },
-    dialog: { id: 1, page: 1 },
-    view: 'dialog',
-    STORAGE_KEY: 'test-save',
-    localStorage: { removeItem: key => calls.push(`removed:${key}`) },
-    activeAudio: null,
-    menu: () => {},
-    lingoNumber,
-    replyMoneyResult,
-    overlay: {
-      querySelectorAll: () => [],
-      querySelector: () => ({ addEventListener: () => {} }),
-    },
-    showPanel: markup => { context.panel = markup; },
-    html: value => value,
-    agentTown: () => 'Testikaupunki',
-    imagePath: () => undefined,
-    replyDestination: () => null,
-    playSound: () => null,
-    animateDialogSpeech: () => {},
-    openDialog: () => calls.push('refresh'),
-    openCity: () => calls.push('city'),
-    startRoute: (detective, routeId) => { detective.routeId = routeId; calls.push('route'); return true; },
-    checkCapture: () => false,
-    checkStranded: () => false,
-    clearOverlay: () => {},
-    updateSidebar: () => {},
-    save: () => {},
+  const state = {
+    time: 0,
+    selected: 0,
+    finished: false,
+    detectives: [agent, { ...agent }, { ...agent }],
+    criminal: { town: 2, routeId: 0 },
+    townData: Array.from(world.towns, () => Array(7).fill(0)),
   };
-  runInNewContext(rules, context);
-  return { agent, calls, context, choose: reply => runInNewContext('chooseReply(reply)', { ...context, reply }) };
+  state.replay = makeReplay(state, world.towns);
+  return state;
 }
 
-test('ticket purchase requires its actual price, including exact balance', () => {
-  const reply = ticket;
-  assert.equal(replyMoneyResult(reply.effect, 59), null);
-  assert.equal(replyMoneyResult(reply.effect, 60), 0);
-  const short = fixture(1, 59);
-  assert.equal(runInNewContext('allowedReply(reply)', { ...short.context, reply }), false);
-  runInNewContext('openDialog(1, 2)', short.context);
-  assert.equal(short.context.panel.includes(reply.text), false);
-  short.choose(reply);
-  assert.equal(short.agent.money, 59);
-  assert.equal(short.agent.routeId, 0);
-  assert.equal(short.context.panel.includes(reply.text), false);
-  const exact = fixture(1, 60);
-  runInNewContext('openDialog(1, 2)', exact.context);
-  assert.equal(exact.context.panel.includes(reply.text), true);
-  exact.choose(reply);
-  assert.equal(exact.agent.money, 0);
-  assert.equal(exact.agent.routeId, 1);
-  assert.deepEqual(exact.calls, ['route']);
+test('the actual fare controls ticket availability even with a lower dialogue threshold', () => {
+  const state = fixture(1, 59);
+  const before = structuredClone(state);
+  assert.equal(allowedReply(state, ticket), false);
+  assert.equal(applyReply(world, state, ticket), null);
+  assert.deepEqual(state, before);
+  assert.equal(canDetectiveTravel(world, state, state.detectives[0]), false);
 });
 
-test('an unguarded purchase and an invalid route leave all state unchanged', () => {
-  assert.equal(food.condition, '');
-  assert.equal(replyMoneyResult(food.effect, 25), 0);
-  const short = fixture(1, 24);
-  assert.equal(runInNewContext('allowedReply(reply)', { ...short.context, reply: food }), false);
-  runInNewContext('openDialog(3, 1)', short.context);
-  assert.equal(short.context.panel.includes(food.text), false);
-  short.choose(food);
-  assert.equal(short.agent.money, 24);
-  assert.equal(short.context.panel.includes(food.text), false);
-
-  const invalid = fixture(1, 60);
-  invalid.choose({ condition: '', effect: 'money,-60,info_source,test,disappear,3,movement,9999,link,#movement' });
-  assert.equal(invalid.agent.money, 60);
-  assert.equal(invalid.agent.routeId, 0);
-  assert.equal(invalid.context.state.townData[0][3], 0);
-  assert.equal(invalid.context.state.townData[0][5], 0);
-  assert.equal(invalid.calls.length, 0);
+test('paying the exact fare starts a trip and records its arrival across waypoints', () => {
+  const state = fixture(1, 60);
+  const agent = state.detectives[0];
+  const pages = world.dialogs[1];
+  assert.equal(replyDestination(world, pages[0].replies[0], pages), 2);
+  assert.equal(canDetectiveTravel(world, state, agent), true);
+  assert.equal(allowedReply(state, ticket), true);
+  assert.equal(applyReply(world, state, ticket).route.id, 1);
+  assert.equal(agent.money, 0);
+  assert.equal(agent.routeId, 1);
+  state.time++;
+  assert.equal(advanceRoute(world, state, agent), false);
+  assert.equal(agent.x, 1.5);
+  state.time++;
+  assert.equal(advanceRoute(world, state, agent), true);
+  assert.equal(agent.town, 2);
+  assert.equal(agent.routeId, 0);
+  const [trip] = state.replay.actors[0].segments;
+  assert.equal(trip.endTime, 2);
+  assert.equal(trip.end.town, 2);
 });
 
-test('existing negative money is preserved and a free ride stays available', () => {
-  assert.equal(replyMoneyResult(freeRide.effect, -10), -10);
-  const detective = fixture(2, -10);
-  assert.equal(runInNewContext('canDetectiveTravel(state.detectives[0])', detective.context), true);
-  detective.choose(freeRide);
-  assert.equal(detective.agent.money, -10);
-  assert.equal(detective.agent.routeId, 2);
-  const paidOnly = fixture(1, -10);
-  assert.equal(runInNewContext('canDetectiveTravel(state.detectives[0])', paidOnly.context), false);
+test('a purchase without an explicit condition still requires enough money', () => {
+  const state = fixture(1, 24);
+  assert.equal(allowedReply(state, food), false);
+  assert.equal(applyReply(world, state, food), null);
+  assert.equal(state.detectives[0].money, 24);
+  state.detectives[0].money = 25;
+  applyReply(world, state, food);
+  assert.equal(state.detectives[0].money, 0);
 });
 
-test('the game ends only when every detective lacks a route', () => {
-  const stranded = fixture(1, 0);
-  stranded.context.state.detectives = [
-    stranded.agent,
-    { ...stranded.agent },
-    { ...stranded.agent },
-  ];
-  assert.equal(runInNewContext('checkStranded()', stranded.context), true);
-  assert.equal(stranded.context.state.finished, true);
-  assert.equal(stranded.calls.includes('removed:test-save'), true);
+test('invalid routes cannot charge money, change clues or start a replay segment', () => {
+  for (const route of [2, 9999]) {
+    const state = fixture(1, 60);
+    const before = structuredClone(state);
+    const effect = `money,-60,info_source,test,disappear,3,movement,${route},link,#movement`;
+    assert.equal(applyReply(world, state, { condition: '', effect }), null);
+    assert.deepEqual(state, before);
+  }
+});
 
-  const freeRide = fixture(1, 0);
-  freeRide.context.state.detectives = [
-    freeRide.agent,
-    { ...freeRide.agent },
-    { ...freeRide.agent, town: 2, money: -10 },
-  ];
-  assert.equal(runInNewContext('checkStranded()', freeRide.context), false);
-  assert.equal(freeRide.context.state.finished, false);
+test('a free ride preserves an existing negative balance', () => {
+  const state = fixture(2, -10);
+  const agent = state.detectives[0];
+  assert.equal(canDetectiveTravel(world, state, agent), true);
+  applyReply(world, state, freeRide);
+  assert.equal(agent.money, -10);
+  assert.equal(agent.routeId, 2);
+});
+
+test('a round ends once and only when every detective lacks a route', () => {
+  const state = fixture(1, -10);
+  state.detectives[2].town = 2;
+  assert.equal(finishIfStranded(world, state), false);
+  assert.equal(state.finished, false);
+  state.townData[1][5] = 2;
+  assert.equal(finishIfStranded(world, state), true);
+  assert.equal(state.finished, true);
+  assert.equal(finishIfStranded(world, state), false);
+});
+
+test('the Professor waits when the only route uses a blocked travel mode', () => {
+  const state = fixture();
+  state.blockedMode = 2;
+  assert.equal(selectEscapeRoute(world, state), null);
+  state.blockedMode = 0;
+  assert.equal(selectEscapeRoute(world, state).id, 2);
 });

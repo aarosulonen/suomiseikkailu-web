@@ -1,16 +1,38 @@
 # Suomi-seikkailu for the web
 
-A playable browser prototype of *Suomi-seikkailu*, a Finnish detective game originally built with Macromedia Director 6. Players coordinate three detectives across 41 towns, interview witnesses and manage travel budgets to catch the Professor.
+[![CI](https://github.com/aarosulonen/suomiseikkailu-web/actions/workflows/ci.yml/badge.svg)](https://github.com/aarosulonen/suomiseikkailu-web/actions/workflows/ci.yml)
 
-The project reconstructs the game in JavaScript using evidence from 66 decompiled Lingo scripts. Python tools convert Director resources into browser assets and structured game data. A local Express server delivers the game, and the browser handles gameplay, audio, saves and chase replays.
+A browser reconstruction of a Finnish detective game originally built in Macromedia Director 6. Coordinate three detectives, interview witnesses and decide how to spend a limited travel budget as you pursue the Professor across Finland.
 
-[Gameplay and controls](GAMEPLAY.md) · [Reverse engineering and data formats](REVERSE_ENGINEERING.md)
+[Run locally](#run-locally) · [Run the tests](#run-the-tests) · [Gameplay](GAMEPLAY.md) · [Reverse engineering](REVERSE_ENGINEERING.md)
+
+## From a CD-ROM to the browser
+
+Director stored the game across movies, cast libraries and scripts. Reconstructing it involved two distinct tasks. Python tools recover the data and media from the player's disc. JavaScript implements the game loop using behaviour inferred from 66 decompiled Lingo scripts.
+
+```mermaid
+flowchart TD
+    ISO[Local disc image] -->|Python ISO 9660 reader| Archives[Director movies and casts]
+    Archives -->|ProjectorRays| Resources[Recovered resources]
+    Resources -->|Director Cast Ripper| Export[Cast metadata, fields and media]
+    Export -->|Palette and transparency conversion| Media[PNG images and WAV audio]
+    Export -->|Catalog and data compiler| Data[Game data JSON]
+    Media --> Server[Local Express server]
+    Data --> Server
+    Server --> Browser[Browser game]
+```
+
+The reference build contains **41 towns, 227 routes, 147 conversations and 12 starting scenarios**. The browser handles simulation, rendering, audio, saved games and chase replays. The interface and dialogue are in Finnish.
+
+### Engineering highlights
+
+- **Recovering artwork.** The bitmap exporter reverses the game's palette indices. The [image converter](tools/recolor_bitmaps.py) restores the colours and removes edge-connected backgrounds from selected sprites. [Media recovery notes](REVERSE_ENGINEERING.md#3-export-and-catalogue-media)
+- **Determining whether a detective can travel.** A ticket may sit several conversation pages away. The [dialogue rules](web/dialog-rules.mjs) follow links, track the balance at each step and check whether an available route leaves the current town. A detective with no money can still find a free ride.
+- **Replaying a chase.** The [travel simulation](web/travel.mjs) records route starts and arrivals. The [replay model](web/replay.mjs) reconstructs positions from those events, including trips interrupted by the end of a round. A separate [canvas renderer](web/replay-view.mjs) draws the trails.
 
 ## Project status
 
-The prototype supports 12 starting scenarios, 227 travel routes and 147 conversations. The interface, dialogue and voice recordings are in Finnish. The opening and closing news broadcasts and town animations use media extracted from the original disc.
-
-Work in progress includes animation timing, special clues and the presentation of police faxes. The reconstruction uses [screenshots of the original game](https://videonauhanaikaa.blogspot.com/2020/02/suomi-seikkailu.html) as a visual reference for town scenes and dialogue layouts.
+The game is a playable prototype. Animation timing, special clues and the presentation of police faxes remain under review. [Screenshots of the original game](https://videonauhanaikaa.blogspot.com/2020/02/suomi-seikkailu.html) provide a visual reference for town scenes and dialogue layouts.
 
 ## Run locally
 
@@ -42,12 +64,14 @@ If media export fails, check `assets/exported/summary.json` for the failing libr
 
 ## Run the tests
 
-The test suite runs independently of the original disc and exported media. It covers ticket purchases, travel eligibility, replay timing, saved games and HTTP delivery, including partial audio requests.
+With Node.js 26 installed, you can run the test suite on a fresh clone. The tests use synthetic towns, routes and conversations and import the same modules as the browser. The HTTP tests run a temporary server and check module delivery, audio byte ranges and access to files outside the public directories.
 
 ```powershell
 npm ci
 npm test
 ```
+
+[GitHub Actions](.github/workflows/ci.yml) runs the suite on Windows and Linux for pull requests and pushes to `main`. It also checks JavaScript and Python syntax. The full disc extraction runs locally and requires the original media and Windows tools.
 
 ## Inspect the original game logic
 
