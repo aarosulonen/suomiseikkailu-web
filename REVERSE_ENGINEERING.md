@@ -1,43 +1,71 @@
-# Suomi-seikkailun reverse engineering
+# Reverse engineering Suomi-seikkailu
 
-Tässä kuvataan, miten omalta pelilevyltä tehty ISO on muutettu selainprototyypin käyttämäksi dataksi ja mitä pelin toiminnasta on päätelty palautetun koodin perusteella. Työ ei palauta alkuperäistä Director-projektia tai kehittäjien kirjoittamaa lähdekoodia sellaisenaan. Aineiston omatoimiset hankinta- ja käynnistysvaiheet ovat [READMEssä](README.md).
+The browser prototype reconstructs gameplay from a Windows release of *Suomi-seikkailu*. The investigation combines decompiled Lingo, Director resource metadata, screenshots and player recollections. The [setup guide](README.md#prepare-the-game-media) lists the tools and commands needed to reproduce the extraction.
 
-## 1. ISOsta Director-tiedostoiksi
+## 1. Read the disc image
 
-`tools/extract_iso.py` lukee `SUOMI.iso`-levykuvan ISO 9660 -hakemistoa ilman levyn liittämistä. Se poimii juuresta Windows-version `.CST`, `.CXT`, `.DIR` ja `.DXR` -tiedostot `disc/`-hakemistoon ja kirjaa tiedostojen koot sekä SHA-256-tiivisteet `disc/manifest.json`-tiedostoon. Skripti on tehty tämän levyn rakennetta varten: se ei käy mielivaltaisen ISO-levyn kaikkia alihakemistoja läpi.
+[extract_iso.py](tools/extract_iso.py) reads the ISO 9660 directory in `SUOMI.iso` without mounting the image. It extracts the Windows release’s `.CST`, `.CXT`, `.DIR` and `.DXR` files from the disc root into `disc/`. The manifest at `disc/manifest.json` records file sizes and SHA-256 hashes.
 
-Directorin `.DXR` ja `.CXT` ovat suojattuja julkaisutiedostoja. Pelkkä tiedostojen kopiointi levyltä ei siten anna suoraan luettavaa Lingo-koodia tai selaimelle sopivia kuvia.
+The extractor assumes the directory layout of this disc and reads only the root directory. Director distributes protected movies and cast libraries as `.DXR` and `.CXT` files. Recovering readable scripts and usable media requires further processing.
 
-## 2. Director-rakenteen ja Lingon palautus
+## 2. Recover Director resources and Lingo
 
-[ProjectorRays](https://github.com/ProjectorRays/ProjectorRays) 0.2.0 ajetaan jokaiselle `disc/`-tiedostolle. `decompile` tuottaa muokattavan `.dir`- tai `.cst`-tiedoston, purettujen resurssien `chunks/`-hakemiston sekä `--dump-scripts`-valinnalla luettavia `.ls`- ja `.lasm`-esityksiä. Jokainen lähtötiedosto kirjoitetaan omaan `recovered/<nimi>/`-hakemistoonsa; tämä rakenne on tärkeä seuraavalle vientiskriptille. `--dump-chunks` tarvitaan muun muassa palettitiedostoa `recovered/MAIN/MAIN/chunks/CLUT-106.bin` varten.
+[ProjectorRays](https://github.com/ProjectorRays/ProjectorRays) 0.2.0 decompiles each Director file into a separate `recovered/<name>/` directory. The export script relies on this layout.
 
-Palautettu Lingo on dekompiloitua koodia. Alkuperäiset kommentit, osa nimistä ja kehitysvaiheen rakenne eivät ole palautettavissa, eikä pelin Director-aikajanan käyttäytyminen näy kokonaan pelkistä skripteistä. `tools/collect_lingo.py` kopioi viennissä saadut ei-tyhjät `.ls`-tiedostot versionhallittuun `lingo/`-hakemistoon ja tekee `lingo/manifest.json`-luettelon. Keskeisiä tutkimuskohteita olivat:
+| Output | Purpose |
+| --- | --- |
+| Editable `.dir` or `.cst` file | Input to Director Cast Ripper |
+| `.ls` and `.lasm` files from `--dump-scripts` | Lingo and assembly listings for analysis |
+| `chunks/` from `--dump-chunks` | Raw resources, including the colour palette at `recovered/MAIN/MAIN/chunks/CLUT-106.bin` |
 
-- `lingo/MAIN/MAIN/9_h_map.ls`: karttapäivitys, matkustus ja Professorin liike.
-- `lingo/MAIN/MAIN/10_h_interactivity.ls`: kaupunkinäkymän vuorovaikutus.
-- `lingo/MAIN/MAIN/11_h_dialogs.ls`: keskustelut, vihjeet ja lipunosto.
-- `lingo/MAIN/MAIN/12_h_events.ls`: tapahtumat, faksit ja tutkain.
-- `lingo/MAIN/MAIN/3_f_initialization.ls` ja `4_f_settings.ls`: alustus ja asetukset.
+After media export, [collect_lingo.py](tools/collect_lingo.py) copies nonempty Lingo files into [lingo/](lingo/) and records them in the [script manifest](lingo/manifest.json). The reference export contains 66 scripts totalling 3,699 lines.
 
-Koodista tulkittu pelisilmukka ja pelaajan muistojen pohjalta tehdyt tarkennukset on eroteltu [GAMEPLAY.md](GAMEPLAY.md)-tiedostossa.
+The [initialisation](lingo/MAIN/MAIN/3_f_initialization.ls) and [settings](lingo/MAIN/MAIN/4_f_settings.ls) scripts establish the starting state. The [gameplay notes](GAMEPLAY.md#recovered-scripts) link the map, interaction, dialogue and event handlers to the behaviours they explain.
 
-## 3. Kuvat, äänet, tekstit ja cast-jäsenet
+Decompilation loses original comments, some names and the authoring structure. The scripts alone reveal only part of the Director timeline, so animation timing and scene composition require additional visual evidence.
 
-`tools/export_assets.py` käyttää [Director Cast Ripperin](https://github.com/n0samu/DirectorCastRipper) D12-versiota `recovered/`-hakemiston muokattaviin tiedostoihin. Se vie aineiston `assets/exported/<kirjasto>/`-hakemistoihin ja kirjoittaa yhteenvedon `assets/exported/summary.json`-tiedostoon. Tuotoksia ovat esimerkiksi BMP-kuvat, WAV-äänet, TXT-kentät, `.ls`-skriptit ja `Members.csv`-taulukot. CSV kertoo cast-jäsenen numeron, nimen, tyypin ja rekisteröintipisteen, joita tarvitaan esimerkiksi spritejen asemointiin.
+## 3. Export and catalogue media
 
-Alkuperäiset bittikartat ovat 8-bittisiä palettikuvia. Cast Ripperin BMP-indeksien järjestys on käänteinen pelin `CLUT`-palettiin nähden. `tools/recolor_bitmaps.py` lukee kyseisen paletin, kääntää indeksijärjestyksen ja kirjoittaa BMP:istä PNG:t. Kaupungin hahmoille, animaatioruuduille ja valituille käyttöliittymäkuville se poistaa reunaan liittyvän valkoisen tai ruutukuvioisen taustan läpinäkyvyydeksi. Tämä on käytännön tulkinta Directorin spritejen piirtotavasta, ei yleinen ratkaisu kaikille cast-jäsenille. Osa kuvista vaatii edelleen tapauskohtaista käsittelyä, ja kahdeksasta luetteloidusta bittikartasta ei saatu vientikelpoista kuvadataa.
+[export_assets.py](tools/export_assets.py) runs [Director Cast Ripper D12](https://github.com/n0samu/DirectorCastRipper) on the recovered movies and libraries. It writes each library to `assets/exported/<library>/` and records results in `assets/exported/summary.json`.
 
-`tools/build_catalog.py` yhdistää `Members.csv`-rivit vietyihin PNG-, WAV-, TXT- ja `.ls`-tiedostoihin. Tuloksena on versionhallittu `asset-catalog.json`, josta löytyvät kirjaston nimi, jäsenen numero, tyyppi, nimi, rekisteröintipiste ja käytettävissä olevat tiedostopolut. Mahdollisten WAV-tiedostojen kesto luetaan myös luetteloon.
+A Director cast member is a resource such as an image, sound, text field or script. Each library’s `Members.csv` identifies members by number, name and type. For images, the registration point defines the anchor used to position a sprite.
 
-## 4. Director-datasta selaimen pelidataksi
+### Palette and transparency
 
-`tools/build_web_data.py` koostaa `asset-catalog.json`-luettelon viittaamista tekstikentistä ja medioista `web/game-data.json`-tiedoston. Se tulkitsee `MAIN`-kirjaston `scr_twn`-kentästä kaupungit ja kaupunkihahmot, `scr_mov`-kentästä reitit, `scr_possible_all`-kentästä mahdollisuustietoja ja `settings_1`–`settings_12`-kentistä aloitustilanteet. `DLG_OBJ`-kirjaston kentistä se jäsentää keskustelusivut, vastausvaihtoehtojen ehdot ja vaikutukset. Cast-luettelosta se lisää kuvan ja äänen polut sekä spritejen rekisteröintipisteet ja mitat.
+The original bitmaps use an 8-bit indexed palette. Cast Ripper exports BMP indices in reverse order relative to the game’s colour lookup table. [recolor_bitmaps.py](tools/recolor_bitmaps.py) reverses the mapping, applies the recovered palette and writes PNG files.
 
-Koostimessa on myös yksi aineistosta havaittu tapauskohtainen korjaus: Turun myyjän Helsingin-lipun puhutun määränpään ja hinnan mukainen reitti kirjataan pelidataan, koska palautettu kenttä toistaa edellisen Vaasan-lipun maksun ja reitin. Tämä korjaus on [build_web_data.py](tools/build_web_data.py)-tiedostossa näkyvänä koodina; muutkin havainnot on syytä tarkistaa alkuperäisestä aineistosta ja pelin käyttäytymisestä.
+For town characters, animation frames and selected interface elements, the converter makes white or patterned backgrounds connected to the image boundary transparent. This approximates Director’s drawing behaviour. Some images still need individual adjustments, and eight catalogued bitmaps yielded no usable image data.
 
-`web/app.js`, `web/index.html` ja `web/style.css` ovat selainta varten kirjoitettu uudelleentoteutus. JavaScript tulkitsee koostettua pelidataa, piirtää kartan ja näkymät, käsittelee pelaajan valinnat sekä toistaa `assets/exported/`-hakemiston mediaa. Se ei suorita Lingo-koodia tai Directorin aikajanaa. Siksi reittien, tapahtumien, animaatioiden ja hahmojen käyttäytymisen vastaavuus on arvioitu lähdekoodiksi palautettujen skriptien, cast-aineiston, kuvakaappausten ja pelimuistojen perusteella. Prototyypissä on yhä keskeneräisiä yksityiskohtia.
+### Reference export
 
-## Tuotokset ja toistettavuus
+[build_catalog.py](tools/build_catalog.py) matches the CSV records to PNG, WAV, TXT and Lingo files. It stores file paths, registration points and available audio durations in [asset-catalog.json](asset-catalog.json).
 
-Gitiin kuuluvat tutkimusta helpottavat `lingo/`, `asset-catalog.json` ja `web/game-data.json` sekä selainkoodi ja purkuskriptit. `.gitignore` jättää alkuperäisen ISO-tiedoston, `disc/`- ja `recovered/`-välivaiheet, `assets/`-median sekä ladatut ulkoiset ohjelmat kloonaajan omaan ympäristöön. Dokumentoitu purkuketju on tarkoitettu saman pelilevyn oman, laillisesti hankitun kopion käsittelyyn. Tiedostomäärät ja yksittäiset tulokset voivat poiketa, jos työkalujen versiot tai lähtöaineisto muuttuvat.
+| Resource | Count |
+| --- | ---: |
+| Cast members | 2,478 |
+| PNG images | 900 |
+| WAV recordings | 953 |
+| UTF-8 text files | 537 |
+
+Counts may vary with the disc release and tool versions.
+
+## 4. Compile browser data
+
+[build_web_data.py](tools/build_web_data.py) reads the exported fields referenced by the catalog and writes [game-data.json](web/game-data.json).
+
+| Director source | Browser data |
+| --- | --- |
+| `MAIN.scr_twn` | Towns, characters, positions and dialogue references |
+| `MAIN.scr_mov` | Routes, travel modes, speeds and map coordinates |
+| `MAIN.scr_possible_all` | Travel options |
+| `MAIN.settings_1` through `MAIN.settings_12` | Starting scenarios |
+| `DLG_OBJ` fields | Dialogue pages, reply conditions and effects |
+| Cast metadata | Media paths, sprite dimensions and registration points |
+
+One correction reconciles conflicting evidence in a ticket offer. In Turku, the recovered Helsinki ticket repeats the payment and route from the preceding Vaasa ticket. The compiler uses the destination and fare spoken in the Helsinki recording. Keeping the correction in the compiler preserves the exported field for comparison.
+
+## 5. Reconstruct the browser runtime
+
+[app.js](web/app.js) reads the compiled data, draws the map and town scenes, handles player choices and plays locally exported media. The browser runs JavaScript independently of Director and Lingo. The [local server](server.mjs) serves the browser files at the site root and the media under `/assets/exported/`.
+
+The repository includes the browser code, extraction tools, recovered scripts, cast catalog and compiled game data. The disc image, downloaded executables, intermediate Director files and exported media stay on the developer’s machine. See [Rebuild the game data](README.md#rebuild-the-game-data) for the generation order.

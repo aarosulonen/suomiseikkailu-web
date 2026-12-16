@@ -1,14 +1,50 @@
-# Suomi-seikkailu selaimessa
+# Suomi-seikkailu for the web
 
-Pelattava JavaScript-prototyyppi Macromedia Director 6:lla tehdystä Suomi-seikkailusta. `web/` sisältää selainkoodin ja koostetun pelidatan. Alkuperäisestä pelistä puretut kuvat ja äänet ladataan paikallisesti `assets/exported/`-hakemistosta.
+A playable browser prototype of *Suomi-seikkailu*, a Finnish detective game originally built with Macromedia Director 6. Players coordinate three detectives across 41 towns, interview witnesses and manage travel budgets to catch the Professor.
 
-## Käynnistys puhtaasta kloonista (Windows / PowerShell)
+The project reconstructs the game in JavaScript using evidence from 66 decompiled Lingo scripts. Python tools convert Director resources into browser assets and structured game data. A local Express server delivers the game, and the browser handles gameplay, audio, saves and chase replays.
 
-Tarvitset Python 3.9:n tai uudemman, selaimen sekä **laillisesti omalta pelilevyltäsi tehdyn ISO-levykuvan** nimellä `SUOMI.iso` projektin juuressa (oma levy, oma ISO tjsp. :D). ISO ja siitä purettu peliaineisto eivät tule Git-kloonin mukana. Python-skriptit käyttävät vain vakiokirjastoa; `npm install` tai `pip install` ei ole tarpeen.
+[Gameplay and controls](GAMEPLAY.md) · [Reverse engineering and data formats](REVERSE_ENGINEERING.md)
 
-Lataa lisäksi [ProjectorRays 0.2.0](https://github.com/ProjectorRays/ProjectorRays/releases) Windowsille projektin juureen nimellä `projectorrays-0.2.0.exe`. Pura [Director Cast Ripperin D12-versio](https://github.com/n0samu/DirectorCastRipper/releases) kansioon `tools/DirectorCastRipper_D12/` niin, että tiedosto `tools/DirectorCastRipper_D12/DirectorCastRipper.exe` löytyy. Nämä ulkoiset ohjelmat eivät sisälly klooniin.
+## Project status
 
-Aja seuraavat komennot **projektin juuresta** PowerShellissä. Ensimmäinen skripti poimii ISOsta Windows-version Director-tiedostot. ProjectorRays palauttaa niistä muokattavat tiedostot ja palettidatan, Cast Ripper vie media-aineiston ja viimeinen skripti korjaa kuvien värit sekä tarvittavan läpinäkyvyyden.
+The prototype supports 12 starting scenarios, 227 travel routes and 147 conversations. The interface, dialogue and voice recordings are in Finnish. The opening and closing news broadcasts and town animations use media extracted from the original disc.
+
+Work in progress includes animation timing, special clues and the presentation of police faxes. The reconstruction uses [screenshots of the original game](https://videonauhanaikaa.blogspot.com/2020/02/suomi-seikkailu.html) as a visual reference for town scenes and dialogue layouts.
+
+## Run locally
+
+Use Node.js 26 LTS and run the following commands from the repository root. **Playing requires the original images and audio.** On a fresh clone, complete the [media setup](#prepare-the-game-media) first. If you already have `assets/exported/`, you can start here.
+
+```powershell
+npm ci
+npm start
+```
+
+Open <http://127.0.0.1:8765/>. The server listens on the local loopback interface. Press **Ctrl+C** to stop it. For subsequent sessions, run `npm start`.
+
+## Run the tests
+
+The test suite runs independently of the original disc and exported media. It covers ticket purchases, travel eligibility, replay timing, saved games and HTTP delivery, including partial audio requests.
+
+```powershell
+npm ci
+npm test
+```
+
+## Prepare the game media
+
+The extraction workflow targets Windows and PowerShell. Install Python 3.9 or later. The extraction scripts use the Python standard library. If Windows cannot find `python`, use `py -3` instead.
+
+Place the following files relative to the repository root.
+
+| Requirement | Local path |
+| --- | --- |
+| ISO image made from your own legally acquired game disc | `SUOMI.iso` |
+| [ProjectorRays 0.2.0 for Windows](https://github.com/ProjectorRays/ProjectorRays/releases) | `projectorrays-0.2.0.exe` |
+| [Director Cast Ripper D12](https://github.com/n0samu/DirectorCastRipper/releases) | `tools/DirectorCastRipper_D12/DirectorCastRipper.exe` |
+
+Run these commands from the repository root to extract the Director files, recover scripts and palettes, export the media and convert indexed bitmaps to PNG.
 
 ```powershell
 python .\tools\extract_iso.py
@@ -17,45 +53,25 @@ Get-ChildItem .\disc -File | Where-Object { $_.Extension -in @('.CST', '.CXT', '
     $target = Join-Path .\recovered $_.BaseName
     New-Item -ItemType Directory -Force $target | Out-Null
     & .\projectorrays-0.2.0.exe decompile $_.FullName -o $target --dump-scripts --dump-chunks
-    if ($LASTEXITCODE -ne 0) { throw "ProjectorRays epäonnistui: $($_.Name)" }
+    if ($LASTEXITCODE -ne 0) { throw "ProjectorRays failed to process $($_.Name)" }
 }
 
 python .\tools\export_assets.py
 python .\tools\recolor_bitmaps.py
 ```
 
-Varmista, että `assets/exported/summary.json`-tiedoston vientiriveillä on `"exit_code": 0`, `assets/exported/MAIN/` sisältää kuvia ja `recovered/MAIN/MAIN/chunks/CLUT-106.bin` löytyy. Käynnistä sitten paikallinen palvelin samasta juurihakemistosta:
+Check that each export in `assets/exported/summary.json` reports `"exit_code": 0`. Verify that the palette at `recovered/MAIN/MAIN/chunks/CLUT-106.bin` and the map at `assets/exported/INTFACE/INTFACE/5_map.png` exist. Then [start the server](#run-locally).
+
+Keep the ISO, downloaded tools, intermediate files in `disc/` and `recovered/`, and exported media in `assets/` local. Git excludes these files.
+
+## Rebuild the game data
+
+The repository includes the [cast catalog](asset-catalog.json), [recovered scripts](lingo/) and [browser data](web/game-data.json). If you change the extraction or data conversion process, regenerate them in this order after exporting the media.
 
 ```powershell
-python -m http.server 8765 --bind 127.0.0.1
+python .\tools\build_catalog.py
+python .\tools\collect_lingo.py
+python .\tools\build_web_data.py
 ```
 
-Avaa selaimessa <http://127.0.0.1:8765/web/>. Pysäytä palvelin PowerShellissä `Ctrl+C`:llä. Pelitilanne tallentuu selaimeen. Jos Python-komento ei löydy Windowsissa, kokeile samoja komentoja korvaamalla `python` komennolla `py -3`.
-
-`asset-catalog.json`, `lingo/` ja `web/game-data.json` sisältyvät klooniin, joten niitä ei tarvitse luoda uudelleen tavallista käynnistystä varten. Jos muutat purkua tai pelidatan koostamista, aja järjestyksessä `python .\tools\build_catalog.py`, `python .\tools\collect_lingo.py` ja `python .\tools\build_web_data.py`. Viimeinen komento kirjoittaa `web/game-data.json`-tiedoston uudelleen.
-
-## Mitä `.gitignore` jättää kloonaajan vastuulle?
-
-| Ohitettu polku | Mitä sille tehdään? |
-| --- | --- |
-| `*.iso` | Tuo oma, laillisesti hankitusta pelilevystä tehty `SUOMI.iso` projektin juureen. |
-| `disc/`, `recovered/`, `assets/` | Syntyvät yllä olevasta purku- ja vientiketjusta. Selain tarvitsee erityisesti `assets/exported/`-sisällön. |
-| `projectorrays-0.2.0.exe` | Lataa erikseen yllä olevasta ProjectorRays-julkaisusta. |
-| `tools/DirectorCastRipper_D12/` | Pura D12-julkaisu tähän kansioon. |
-| `tools/DirectorCastRipper_D10/`, `DirectorCastRipper_D10.zip`, `DirectorCastRipper_D12.zip`, `cast-ripper-release.json` | Paikallisia vaihtoehtoisia työkaluja, latauspaketteja tai latauksen metadataa. Niitä ei tarvita yllä olevaan D12-käynnistykseen. |
-
-Pelkkä `web/`-kansion kopio tai pelkkä klooni voi avata käyttöliittymän, mutta alkuperäiset kuvat ja äänet puuttuvat ilman omaa `assets/exported/`-hakemistoa. Älä lisää omaa ISOa tai purettuja pelitiedostoja Git-committeihin.
-
-## Projekti ja aineisto
-
-| Aineisto | Määrä | Sijainti |
-| --- | ---: | --- |
-| Palautettuja Lingo-skriptejä | 66, yhteensä 3 699 riviä | `lingo/` |
-| PNG-kuvia | 900 | `assets/exported/` |
-| WAV-ääniä | 953 | `assets/exported/` |
-| UTF-8-tekstitiedostoja | 537 | `assets/exported/` |
-| Luettelo pelin cast-jäsenistä | 2 478 | `asset-catalog.json` |
-
-Prototyyppi käyttää 41 kaupunkia, 227 karttareittiä, 147 keskustelua ja 12 aloitustilannetta. Kolmea etsivää voi ohjata kartalla, kaupunkilaisilta voi kysyä vihjeitä ja ostaa lippuja, ja Professori liikkuu kaupunkien välillä. Kaupunkien ja keskustelujen asettelua on verrattu [alkuperäisen pelin kuvakaappauksiin](https://videonauhanaikaa.blogspot.com/2020/02/suomi-seikkailu.html). Alun ja lopun uutislähetykset, kaupunkien animaatiot sekä osa äänistä käyttävät omasta ISOsta purettua aineistoa. Debug-valikosta Professorin voi näyttää kartalla jatkuvasti.
-
-Tämä on edelleen prototyyppi: Directorin aikajanan tarkka ulkoasu, kaikki animaatiot ja erikoisvihjeet sekä faksien tarkka esitystapa ovat kesken. Purun vaiheet, käytetyt tiedostot ja tulkinnan rajat on selitetty dokumentissa [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md). Pelin kulun kuvaus on tiedostossa [GAMEPLAY.md](GAMEPLAY.md).
+The final command overwrites `web/game-data.json`. Review the generated changes before committing.

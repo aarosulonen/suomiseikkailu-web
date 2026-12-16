@@ -1,27 +1,38 @@
-# Suomi-seikkailun pelin kulku
+# Gameplay
 
-Tämä kuvaus yhdistää palautetusta Lingo-koodista näkyvän toiminnan ja pelaajan muistot. Sitä käytetään selainversion toteutuksen pohjana.
+The player controls three detectives pursuing the Professor across Finland. Each detective has a separate travel budget and position. The challenge is to follow leads while keeping enough money and time to intercept the Professor.
 
-## Pelisilmukka
+## Playing a round
 
-1. Peli valitsee yhden 12 rikostilanteesta, pelaaja valitsee kolmesta vaikeustasosta ja peli esittää uutisintuitron.
-2. Pelaaja ohjaa kolmea etsivää Suomen kartalla. Jokaisella on oma sijainti ja matkakassa. Professori liikkuu samalla kartalla kaupunkien välillä.
-3. Kun etsivä saapuu kaupunkiin, hän kommentoi saapumista äänellä, esimerkiksi kysyy, mitä seuraavaksi tehdään. Tavallinen saapuminen ei itsessään avaa kaupunkinäkymää; kierroksen alussa näkymä avataan automaattisesti. Koodissa `mapDetectiveMove` soittaa yhden kolmesta etsiväkohtaisesta `a{etsivä}_ready{1..3}`-äänestä.
-4. Pelaaja voi avata kaupunkinäkymän napsauttamalla kartalla olevaa etsivää tai hänen sivupalkin kuvakettaan. Kaupunkinäkymän avauksessa etsivä puhuu erikseen: tavallisesti ääni on kaupunkikohtainen `a{etsivä}ti{kaupunki}`, ja kierroksen ensimmäisellä avauksella käytetään rikostilanteen mukaista `a{etsivä}gi{rikos}`-ääntä.
-5. Kaupunkinäkymässä voi napsauttaa ihmisiä ja keskustella heidän kanssaan. Vastaukset voivat paljastaa, onko roisto käynyt kaupungissa, millä hän lähti ja mihin. Osa keskusteluvaihtoehdoista riippuu vihjeen iästä ja etsivän rahamäärästä. Samoissa keskusteluissa ostetaan matkalippuja valituille reiteille.
-6. Osa kaupunkinäkymän muista klikattavista hahmoista tai esineistä antaa erillisiä ääni- ja kuvavihjeitä.
-7. Professori välttelee etsiviä, jättää jälkiä ja voi tehdä uusia rikoksia. Poliisin faksit ja myöhemmin saatava tutka auttavat jäljityksessä.
-8. Kierros päättyy etsivän tavoittaessa Professorin, aikarajan ylittyessä tai kaikkien etsivien jäädessä ilman mahdollista matkaa. Ilmainen kyyti pitää jäljityksen käynnissä. Voitossa lasketaan pisteet ajasta, rikosten määrästä ja vaikeustasosta.
+1. **Start a case.** The game selects one of 12 scenarios. Choose one of three difficulty levels and watch the opening news report.
+2. **Select a detective.** Click a detective on the map or in the sidebar to open the town view. The first town view opens automatically at the start of a round.
+3. **Interview witnesses.** Click people in town to ask whether they saw the Professor, how he travelled and where he went. Available replies can depend on the age of a clue and the detective’s remaining funds. Some characters and objects provide additional visual or audio clues.
+4. **Arrange travel.** Buy tickets through conversations. When a detective arrives, a voice line signals that they are ready. Open the town view to continue investigating.
+5. **Track the Professor.** He moves between towns, avoids detectives and may commit further crimes. Police faxes and a radar feature that becomes available later help narrow the search.
 
-## Varmistuksen tila
+Catching the Professor wins the round. The score depends on elapsed time, the number of crimes and the difficulty level. The pursuit ends in defeat when time expires or all three detectives run out of travel options. A free ride can keep the pursuit going even when a detective has spent their entire budget.
 
-- Pelaajan muisto: kaupunkiin saapumisesta kuuluu etsivän puhe, jonka jälkeen kaupunkinäkymän voi avata ja ihmisiltä voi kysyä vihjeitä tai ostaa lippuja.
-- Koodi vahvistaa saapumisäänen sekä erillisen kaupunkinäkymän aloituspuheen ja napsautettavat ihmiset.
-- Tarkat spritejen sijainnit, vihje-esineiden tulkinta ja kaikkien keskustelujen ehdot täsmennetään toteutuksessa.
+For debugging, the **Debug** menu can keep the Professor visible on the map throughout the pursuit.
 
-## Keskeiset lähteet
+## How arrival and town dialogue work
 
-- `lingo/MAIN/MAIN/9_h_map.ls`: saapuminen, liikkuminen ja Professorin tekoäly.
-- `lingo/MAIN/MAIN/10_h_interactivity.ls`: kaupunkinäkymä ja sen aloituspuhe.
-- `lingo/MAIN/MAIN/11_h_dialogs.ls`: keskustelut, vihjeet ja lipunosto.
-- `lingo/MAIN/MAIN/12_h_events.ls`: faksit, tutka, rikokset ja aikaraja.
+Player recollections suggested that a detective speaks on arrival and waits for the player to open the town view. The recovered Lingo scripts distinguish two events. The map handler plays a short arrival line, and the town handler selects a separate introduction when the player opens the scene.
+
+| Event | Recording pattern | Selection |
+| --- | --- | --- |
+| Arrival | `a{detective}_ready{1..3}` | One of three lines for the detective |
+| First town view of a round | `a{detective}gi{crime}` | Opening case |
+| Later town visits | `a{detective}ti{town}` | Current town |
+
+The scripts also confirm that the player can click townspeople to start conversations. Exact sprite placement, the interpretation of some clue objects and individual dialogue conditions still need verification.
+
+## Recovered scripts
+
+| Script | Behaviour |
+| --- | --- |
+| [Map](lingo/MAIN/MAIN/9_h_map.ls) | Travel, arrival audio and the Professor’s movement |
+| [Interaction](lingo/MAIN/MAIN/10_h_interactivity.ls) | Town scenes and opening dialogue |
+| [Dialogue](lingo/MAIN/MAIN/11_h_dialogs.ls) | Clues, reply conditions and ticket purchases |
+| [Events](lingo/MAIN/MAIN/12_h_events.ls) | Faxes, radar, crimes and the time limit |
+
+[Project overview](README.md) · [Reverse engineering](REVERSE_ENGINEERING.md)
