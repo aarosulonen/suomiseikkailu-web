@@ -25,6 +25,8 @@ def main():
             "file": relative.as_posix(),
             "lines": len(script.read_text(encoding="utf-8", errors="replace").splitlines()),
         })
+    if not scripts:
+        raise SystemExit("No Lingo scripts found. Export the game media from your ISO first.")
     (DEST / "manifest.json").write_text(
         json.dumps(scripts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

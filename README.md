@@ -62,15 +62,24 @@ python .\tools\recolor_bitmaps.py
 
 Check that each export in `assets/exported/summary.json` reports `"exit_code": 0`. Verify that the palette at `recovered/MAIN/MAIN/chunks/CLUT-106.bin` and the map at `assets/exported/INTFACE/INTFACE/5_map.png` exist. Then [start the server](#run-locally).
 
-Keep the ISO, downloaded tools, intermediate files in `disc/` and `recovered/`, and exported media in `assets/` local. Git excludes these files.
+Git excludes the ISO, downloaded tools, intermediate files in `disc/` and `recovered/`, exported media in `assets/` and recovered scripts in `lingo/`.
+
+## Inspect the original game logic
+
+The browser runs JavaScript. To study the decompiled Lingo, complete the media export from your own ISO, then run the following command.
+
+```powershell
+python .\tools\collect_lingo.py
+```
+
+This optional step collects scripts in `lingo/` and writes a local index to `lingo/manifest.json`. The [gameplay notes](GAMEPLAY.md#recovered-scripts) identify the files that implement each mechanic.
 
 ## Rebuild the game data
 
-The repository includes the [cast catalog](asset-catalog.json), [recovered scripts](lingo/) and [browser data](web/game-data.json). If you change the extraction or data conversion process, regenerate them in this order after exporting the media.
+The repository includes the [cast catalog](asset-catalog.json) and [browser data](web/game-data.json). If you change the extraction or data conversion process, regenerate them in this order after exporting the media.
 
 ```powershell
 python .\tools\build_catalog.py
-python .\tools\collect_lingo.py
 python .\tools\build_web_data.py
 ```
 

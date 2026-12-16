@@ -18,9 +18,9 @@ The extractor assumes the directory layout of this disc and reads only the root 
 | `.ls` and `.lasm` files from `--dump-scripts` | Lingo and assembly listings for analysis |
 | `chunks/` from `--dump-chunks` | Raw resources, including the colour palette at `recovered/MAIN/MAIN/chunks/CLUT-106.bin` |
 
-After media export, [collect_lingo.py](tools/collect_lingo.py) copies nonempty Lingo files into [lingo/](lingo/) and records them in the [script manifest](lingo/manifest.json). The reference export contains 66 scripts totalling 3,699 lines.
+After media export, [collect_lingo.py](tools/collect_lingo.py) copies nonempty Lingo files into the local `lingo/` directory and indexes them in `lingo/manifest.json`. Follow the [script extraction instructions](README.md#inspect-the-original-game-logic) to generate these files from your own ISO. The reference export contains 66 scripts totalling 3,699 lines.
 
-The [initialisation](lingo/MAIN/MAIN/3_f_initialization.ls) and [settings](lingo/MAIN/MAIN/4_f_settings.ls) scripts establish the starting state. The [gameplay notes](GAMEPLAY.md#recovered-scripts) link the map, interaction, dialogue and event handlers to the behaviours they explain.
+The local files `3_f_initialization.ls` and `4_f_settings.ls` in `lingo/MAIN/MAIN/` establish the starting state. The [gameplay notes](GAMEPLAY.md#recovered-scripts) describe the map, interaction, dialogue and event handlers.
 
 Decompilation loses original comments, some names and the authoring structure. The scripts alone reveal only part of the Director timeline, so animation timing and scene composition require additional visual evidence.
 
@@ -68,4 +68,4 @@ One correction reconciles conflicting evidence in a ticket offer. In Turku, the 
 
 [app.js](web/app.js) reads the compiled data, draws the map and town scenes, handles player choices and plays locally exported media. The browser runs JavaScript independently of Director and Lingo. The [local server](server.mjs) serves the browser files at the site root and the media under `/assets/exported/`.
 
-The repository includes the browser code, extraction tools, recovered scripts, cast catalog and compiled game data. The disc image, downloaded executables, intermediate Director files and exported media stay on the developer’s machine. See [Rebuild the game data](README.md#rebuild-the-game-data) for the generation order.
+The repository includes the browser code, extraction tools, cast catalog and compiled game data. The disc image, downloaded executables, recovered scripts, intermediate Director files and exported media stay on the developer’s machine. See [Rebuild the game data](README.md#rebuild-the-game-data) for the generation order.

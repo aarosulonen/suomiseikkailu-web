@@ -28,11 +28,13 @@ The scripts also confirm that the player can click townspeople to start conversa
 
 ## Recovered scripts
 
+[Extract the scripts from your own ISO](README.md#inspect-the-original-game-logic) to inspect these files under `lingo/MAIN/MAIN/`.
+
 | Script | Behaviour |
 | --- | --- |
-| [Map](lingo/MAIN/MAIN/9_h_map.ls) | Travel, arrival audio and the Professor’s movement |
-| [Interaction](lingo/MAIN/MAIN/10_h_interactivity.ls) | Town scenes and opening dialogue |
-| [Dialogue](lingo/MAIN/MAIN/11_h_dialogs.ls) | Clues, reply conditions and ticket purchases |
-| [Events](lingo/MAIN/MAIN/12_h_events.ls) | Faxes, radar, crimes and the time limit |
+| `9_h_map.ls` | Travel, arrival audio and the Professor’s movement |
+| `10_h_interactivity.ls` | Town scenes and opening dialogue |
+| `11_h_dialogs.ls` | Clues, reply conditions and ticket purchases |
+| `12_h_events.ls` | Faxes, radar, crimes and the time limit |
 
 [Project overview](README.md) · [Reverse engineering](REVERSE_ENGINEERING.md)
