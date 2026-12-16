@@ -5,6 +5,7 @@
     "node": "26.x"
   },
   "scripts": {
+    "setup": "python -B tools/setup.py",
     "start": "node server.mjs",
     "test": "node --test"
   },

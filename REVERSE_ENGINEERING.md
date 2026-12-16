@@ -1,6 +1,6 @@
 # Reverse engineering Suomi-seikkailu
 
-The browser prototype reconstructs gameplay from a Windows release of *Suomi-seikkailu*. The investigation combines decompiled Lingo, Director resource metadata, screenshots and player recollections. The [setup guide](README.md#prepare-the-game-media) lists the tools and commands needed to reproduce the extraction.
+The browser prototype reconstructs gameplay from a Windows release of *Suomi-seikkailu*. The investigation combines decompiled Lingo, Director resource metadata, screenshots and player recollections. The [setup guide](README.md#run-locally) lists the tools and commands needed to reproduce the extraction.
 
 ## 1. Read the disc image
 
@@ -38,7 +38,7 @@ For town characters, animation frames and selected interface elements, the conve
 
 ### Reference export
 
-[build_catalog.py](tools/build_catalog.py) matches the CSV records to PNG, WAV, TXT and Lingo files. It stores file paths, registration points and available audio durations in [asset-catalog.json](asset-catalog.json).
+[build_catalog.py](tools/build_catalog.py) matches the CSV records to PNG, WAV, TXT and Lingo files. It stores file paths, registration points and available audio durations in `asset-catalog.json`.
 
 | Resource | Count |
 | --- | ---: |
@@ -51,7 +51,7 @@ Counts may vary with the disc release and tool versions.
 
 ## 4. Compile browser data
 
-[build_web_data.py](tools/build_web_data.py) reads the exported fields referenced by the catalog and writes [game-data.json](web/game-data.json).
+[build_web_data.py](tools/build_web_data.py) reads the exported fields referenced by the catalog and writes `web/game-data.json`.
 
 | Director source | Browser data |
 | --- | --- |
@@ -68,4 +68,4 @@ One correction reconciles conflicting evidence in a ticket offer. In Turku, the 
 
 [app.js](web/app.js) reads the compiled data, draws the map and town scenes, handles player choices and plays locally exported media. The browser runs JavaScript independently of Director and Lingo. The [local server](server.mjs) serves the browser files at the site root and the media under `/assets/exported/`.
 
-The repository includes the browser code, extraction tools, cast catalog and compiled game data. The disc image, downloaded executables, recovered scripts, intermediate Director files and exported media stay on the developer’s machine. See [Rebuild the game data](README.md#rebuild-the-game-data) for the generation order.
+The repository contains the browser code, server, extraction scripts and tests. Setup generates the cast catalog and compiled game data locally from the user’s disc image. See [Rebuild the game data](README.md#rebuild-the-game-data) for the generation order.

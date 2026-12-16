@@ -48,6 +48,8 @@ def main():
         for rec in records(src.read(size)):
             if rec["directory"] or Path(rec["name"]).suffix.upper() not in EXTENSIONS:
                 continue
+            if Path(rec["name"]).name != rec["name"] or ":" in rec["name"]:
+                raise ValueError("Invalid Director filename in ISO")
             target = DEST / rec["name"]
             src.seek(rec["extent"] * SECTOR)
             remaining = rec["size"]

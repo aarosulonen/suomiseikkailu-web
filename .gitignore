@@ -2,6 +2,9 @@
 /projectorrays-0.2.0.exe
 /recovered/
 /lingo/
+/asset-catalog.json
+/web/game-data.json
+__pycache__/
 /assets/
 /node_modules/
 /tools/DirectorCastRipper_D10/

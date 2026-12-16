@@ -1,4 +1,5 @@
-import { stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 
@@ -7,20 +8,19 @@ const assetRoot = fileURLToPath(new URL('./assets/exported/', import.meta.url));
 const host = '127.0.0.1';
 const port = 8765;
 
-export function createApp(exportedAssets = assetRoot) {
+export function createApp(exportedAssets = assetRoot, browserFiles = webRoot) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/assets/exported', express.static(exportedAssets, { index: false, redirect: false }));
-  app.use(express.static(webRoot, { redirect: false }));
+  app.use(express.static(browserFiles, { redirect: false }));
   return app;
 }
 
 if (import.meta.main) {
-  const assets = await stat(assetRoot).catch(error => {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-  });
-  if (!assets?.isDirectory()) {
-    console.warn('Missing assets/exported/. Follow the media setup instructions in README.md to extract the images and audio.');
+  if (!existsSync(join(webRoot, 'game-data.json')) ||
+      !existsSync(join(assetRoot, 'INTFACE/INTFACE/5_map.png'))) {
+    console.error('Game data or media is missing. Follow README.md, run npm run setup, then restart with npm start.');
+    process.exit(1);
   }
 
   createApp().listen(port, host, error => {

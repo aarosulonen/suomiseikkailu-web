@@ -4,7 +4,27 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { lingoNumber, replyMoneyResult } from '../web/dialog-rules.mjs';
 
-const game = JSON.parse(readFileSync(new URL('../web/game-data.json', import.meta.url), 'utf8'));
+const ticket = { text: 'Buy ticket', condition: 'money>,50', effect: 'money,-60,movement,1,link,#movement' };
+const food = { text: 'Buy lunch', condition: '', effect: 'money,-25' };
+const freeRide = { text: 'Walk', condition: '', effect: 'movement,2,link,#movement' };
+const game = {
+  towns: [
+    { id: 1, actors: [{ sprite: 1, dialog: 1 }] },
+    { id: 2, actors: [{ sprite: 2, dialog: 2 }] },
+  ],
+  routes: [
+    { id: 1, from: 1, to: 2, points: [[0, 0], [100, 100]] },
+    { id: 2, from: 2, to: 1, points: [[100, 100], [0, 0]] },
+  ],
+  dialogs: {
+    1: [
+      { text: 'Station', replies: [{ condition: '', effect: 'link,2', text: 'Fares' }] },
+      { text: 'Travel', replies: [ticket] },
+    ],
+    2: [{ text: 'Trail', replies: [freeRide] }],
+    3: [{ text: 'Cafe', replies: [food] }],
+  },
+};
 const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const appFunction = (name, next) => source.slice(source.indexOf(`function ${name}(`), source.indexOf(`function ${next}(`));
 const rules = [
@@ -65,7 +85,7 @@ function fixture(town = 1, money = 0) {
 }
 
 test('ticket purchase requires its actual price, including exact balance', () => {
-  const reply = game.dialogs['1'][1].replies[0];
+  const reply = ticket;
   assert.equal(replyMoneyResult(reply.effect, 59), null);
   assert.equal(replyMoneyResult(reply.effect, 60), 0);
   const short = fixture(1, 59);
@@ -86,12 +106,11 @@ test('ticket purchase requires its actual price, including exact balance', () =>
 });
 
 test('an unguarded purchase and an invalid route leave all state unchanged', () => {
-  const food = game.dialogs['61'][4].replies[0];
   assert.equal(food.condition, '');
   assert.equal(replyMoneyResult(food.effect, 25), 0);
-  const short = fixture(18, 24);
+  const short = fixture(1, 24);
   assert.equal(runInNewContext('allowedReply(reply)', { ...short.context, reply: food }), false);
-  runInNewContext('openDialog(61, 5)', short.context);
+  runInNewContext('openDialog(3, 1)', short.context);
   assert.equal(short.context.panel.includes(food.text), false);
   short.choose(food);
   assert.equal(short.agent.money, 24);
@@ -107,13 +126,12 @@ test('an unguarded purchase and an invalid route leave all state unchanged', () 
 });
 
 test('existing negative money is preserved and a free ride stays available', () => {
-  const freeRide = game.dialogs['9'][5].replies[0];
   assert.equal(replyMoneyResult(freeRide.effect, -10), -10);
-  const detective = fixture(3, -10);
+  const detective = fixture(2, -10);
   assert.equal(runInNewContext('canDetectiveTravel(state.detectives[0])', detective.context), true);
   detective.choose(freeRide);
   assert.equal(detective.agent.money, -10);
-  assert.equal(detective.agent.routeId, 187);
+  assert.equal(detective.agent.routeId, 2);
   const paidOnly = fixture(1, -10);
   assert.equal(runInNewContext('canDetectiveTravel(state.detectives[0])', paidOnly.context), false);
 });
@@ -133,7 +151,7 @@ test('the game ends only when every detective lacks a route', () => {
   freeRide.context.state.detectives = [
     freeRide.agent,
     { ...freeRide.agent },
-    { ...freeRide.agent, town: 3, money: -10 },
+    { ...freeRide.agent, town: 2, money: -10 },
   ];
   assert.equal(runInNewContext('checkStranded()', freeRide.context), false);
   assert.equal(freeRide.context.state.finished, false);

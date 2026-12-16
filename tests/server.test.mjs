@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,13 @@ test('serves the game at the root and only exposes the web and asset directories
   const wav = Buffer.from('RIFF0000WAVE');
   await writeFile(join(assets, 'test sound.wav'), wav);
 
-  const server = createApp(assets).listen(0, '127.0.0.1');
+  const web = join(assets, 'web');
+  await mkdir(web);
+  for (const file of ['index.html', 'app.js', 'style.css', 'replay.mjs', 'dialog-rules.mjs']) {
+    await copyFile(new URL(`../web/${file}`, import.meta.url), join(web, file));
+  }
+  await writeFile(join(web, 'game-data.json'), '{"towns":[]}');
+  const server = createApp(assets, web).listen(0, '127.0.0.1');
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;

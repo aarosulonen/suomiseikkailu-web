@@ -24,8 +24,7 @@ def main():
             continue
         files = list(source_dir.glob("*.cst")) + list(source_dir.glob("*.dir"))
         if len(files) != 1:
-            print(f"SKIP {source_dir.name}: expected one decompiled Director file")
-            continue
+            raise SystemExit(f"{source_dir.name}: expected one decompiled Director file")
         source = files[0]
         target = DEST / source_dir.name
         target.mkdir(exist_ok=True)
@@ -64,6 +63,8 @@ def main():
         (DEST / "summary.json").write_text(
             json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        if result.get("exit_code") != 0 or not result["files"].get(".csv"):
+            raise SystemExit(f"Export failed for {source.name}. See assets/exported/summary.json.")
 
 
 if __name__ == "__main__":
